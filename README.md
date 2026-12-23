@@ -2,6 +2,10 @@
 
 用 Android 手机连接富士 X-T3，浏览、挑选和导入照片与视频。映渡 2.0 把快速传图、照片工坊、前台同步和无线监视器放进一个应用。无需注册或激活，照片和调色都在本机处理。
 
+**[直接下载映渡 2.0 APK](https://github.com/brandonRong/XTLink/releases/download/v2.0/XTLink-2.0.apk)** · [发布说明](https://github.com/brandonRong/XTLink/releases/tag/v2.0) · [SHA-256 校验文件](https://github.com/brandonRong/XTLink/releases/download/v2.0/SHA256SUMS.txt)
+
+Android 10 及以上可安装。需要逐项记录试机结果时，可从[离线试机指南](docs/XTLink-2.0-guide.html)的文件页下载 HTML，再用浏览器打开。试机记录保留在本机。
+
 [查看全部日志反馈](https://github.com/brandonRong/XTLink/issues?q=is%3Aissue%20in%3Atitle%20XTLog) · [待处理反馈](https://github.com/brandonRong/XTLink/issues?q=is%3Aissue%20is%3Aopen%20in%3Atitle%20XTLog) · [新建问题](https://github.com/brandonRong/XTLink/issues/new)
 
 <img src="docs/home.png" alt="映渡的连接首页" width="245"> <img src="docs/studio.png" alt="照片工坊，胶片相框与 EXIF 水印" width="245"> <img src="docs/monitor.png" alt="无线监视器，模拟画面与遥控参数" width="245">
