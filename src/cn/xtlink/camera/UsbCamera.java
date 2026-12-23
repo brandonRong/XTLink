@@ -74,6 +74,12 @@ public final class UsbCamera implements Camera {
         }
     }
 
+    @Override public String source() {
+        String serial=null;
+        try{serial=device.getSerialNumber();}catch(SecurityException unavailable){/* Limited permission. */}
+        return Photo.digest("usb:"+device.getProductId()+":"+serial);
+    }
+
     @Override public List<Photo> list() throws IOException {
         return await(submit(() -> {
             int[] storageIds = mtp.getStorageIds();
@@ -140,6 +146,10 @@ public final class UsbCamera implements Camera {
 
     private static void fill(Photo p, MtpObjectInfo info) {
         p.format = info.getFormat();
+        p.storage=info.getStorageId();
+        p.folder=info.getParent();
+        p.width=info.getImagePixWidth();
+        p.height=info.getImagePixHeight();
         long length = info.getCompressedSizeLong();
         p.size = length == 0xffffffffL ? 0 : length;
         p.time = info.getDateCreated() > 0 ? info.getDateCreated() : info.getDateModified();

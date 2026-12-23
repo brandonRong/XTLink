@@ -23,6 +23,7 @@ final class CardFolder implements Camera {
             Document.COLUMN_MIME_TYPE,Document.COLUMN_SIZE,Document.COLUMN_LAST_MODIFIED};
     CardFolder(ContentResolver resolver,Uri root){this.resolver=resolver;this.root=root;}
     @Override public void open(Status status){status.show("正在读取所选照片文件夹");}
+    @Override public String source(){return Photo.digest("card:"+root);}
     @Override public List<Photo> list()throws IOException{
         List<Photo> photos=new ArrayList<>();
         Queue<String> pending=new ArrayDeque<>();
@@ -42,6 +43,7 @@ final class CardFolder implements Camera {
                     if(Document.MIME_TYPE_DIR.equals(c.getString(2))){pending.add(child);continue;}
                     if(!Album.image(name))continue;
                     Photo p=new Photo(files.size());p.name=name;p.size=c.getLong(3);p.time=c.getLong(4);
+                    p.document=child;
                     files.add(DocumentsContract.buildDocumentUriUsingTree(root,child));
                     photos.add(p);
                 }
@@ -53,27 +55,33 @@ final class CardFolder implements Camera {
     @Override public void inspect(Photo p){}
     @Override public byte[] thumbnail(Photo p)throws IOException{
         Uri uri=files.get(p.id);
-        Bitmap bmp;
+        Bitmap bmp=null;
         try {bmp=resolver.loadThumbnail(uri,new Size(420,420),cancelled);}
-        catch(IOException | UnsupportedOperationException noPreview){
-            if(Album.raw(p.name))return null;
-            // Some file providers offer no thumbnail service. Read a sampled JPEG instead.
-            try(ParcelFileDescriptor fd=resolver.openFileDescriptor(uri,"r",cancelled)){
-                if(fd==null)return null;
-                BitmapFactory.Options opts=new BitmapFactory.Options();
-                opts.inJustDecodeBounds=true;
-                BitmapFactory.decodeFileDescriptor(fd.getFileDescriptor(),null,opts);
-                if(opts.outWidth<=0 || opts.outHeight<=0)return null;
-                opts.inSampleSize=1;
-                while(Math.max(opts.outWidth,opts.outHeight)/opts.inSampleSize>480)opts.inSampleSize*=2;
-                opts.inJustDecodeBounds=false;
-                bmp=BitmapFactory.decodeFileDescriptor(fd.getFileDescriptor(),null,opts);
-            }
+        catch(IOException | UnsupportedOperationException | IllegalArgumentException noPreview){
+            // Some file providers offer no thumbnail service.
+        }
+        if(bmp==null && !Album.raw(p.name)){
+            // A documents provider can return a pipe. Reopen it after reading the bounds.
+            BitmapFactory.Options opts=new BitmapFactory.Options();
+            opts.inJustDecodeBounds=true;
+            sample(uri,opts);
+            if(opts.outWidth<=0 || opts.outHeight<=0)return null;
+            opts.inSampleSize=1;
+            while(Math.max(opts.outWidth,opts.outHeight)/opts.inSampleSize>480)opts.inSampleSize*=2;
+            opts.inJustDecodeBounds=false;
+            bmp=sample(uri,opts);
         }
         if(bmp==null)return null;
         ByteArrayOutputStream out=new ByteArrayOutputStream();
         try{bmp.compress(Bitmap.CompressFormat.JPEG,90,out);return out.toByteArray();}
         finally {bmp.recycle();}
+    }
+    private Bitmap sample(Uri uri,BitmapFactory.Options opts)throws IOException{
+        ParcelFileDescriptor fd=resolver.openFileDescriptor(uri,"r",cancelled);
+        if(fd==null)return null;
+        try(InputStream stream=new ParcelFileDescriptor.AutoCloseInputStream(fd)){
+            return BitmapFactory.decodeStream(stream,null,opts);
+        }
     }
     @Override public void download(Photo p,OutputStream out)throws IOException{
         try(InputStream in=resolver.openInputStream(files.get(p.id))){

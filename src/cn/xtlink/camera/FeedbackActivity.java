@@ -128,7 +128,7 @@ public final class FeedbackActivity extends Ui {
         pending=report;
         try{
             startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                    .setType("text/plain").putExtra(Intent.EXTRA_TITLE,"XTLink-1.3.txt"),SAVE_TEXT);
+                    .setType("text/plain").putExtra(Intent.EXTRA_TITLE,"XTLink-1.4.txt"),SAVE_TEXT);
         }catch(ActivityNotFoundException|SecurityException ex){pending=null;toast("无法打开文件选择器，请复制日志");}
     }
     @Override protected void onActivityResult(int code,int result,Intent data){

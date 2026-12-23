@@ -20,7 +20,7 @@ def get(path):
  raise Exception('dependency failed '+path)
 if __name__=='__main__':
  p.Path('lib').mkdir(exist_ok=True)
- libs=['org.robolectric:android-all:15-robolectric-12650502']
+ libs=['org.robolectric:android-all:15-robolectric-12650502','org.robolectric:nativeruntime-dist-compat:1.0.16']
  libs += ['org.robolectric:'+a+':4.14.1' for a in ('robolectric junit annotations pluginapi resources sandbox utils utils-reflector plugins-maven-dependency-resolver shadows-framework shadowapi nativeruntime shadows-versioning').split()]
  libs+='''junit:junit:4.13.2 org.hamcrest:hamcrest-core:1.3 javax.inject:javax.inject:1 javax.annotation:javax.annotation-api:1.3.2
  org.bouncycastle:bcprov-jdk18on:1.78.1 org.conscrypt:conscrypt-openjdk-uber:2.5.2 org.yaml:snakeyaml:2.3 com.google.testparameterinjector:test-parameter-injector:1.18

@@ -62,7 +62,7 @@ def sign():
  env=dict(os.environ,XT_PASSWORD=dpapi(locked.read_bytes(),True).decode())
  if not key.exists():
   run(jdk/'keytool.exe','-genkeypair','-alias','xtlink','-dname','CN=XT Link Local','-keyalg','EC','-groupname','secp256r1','-validity','12000','-keystore',key,'-storetype','PKCS12','-storepass:env','XT_PASSWORD','-keypass:env','XT_PASSWORD',env=env)
- apk=out/'XTLink-1.3.apk'
+ apk=out/'XTLink-1.4.apk'
  signer=[java,'--enable-native-access=ALL-UNNAMED','-jar',apk_signer]
  run(*signer,'sign','--ks',key,'--ks-key-alias','xtlink','--ks-pass','env:XT_PASSWORD','--key-pass','env:XT_PASSWORD','--v4-signing-enabled','false','--out',apk,out/'aligned.apk',env=env)
  run(*signer,'verify','--verbose','--print-certs',apk)

@@ -28,6 +28,7 @@ final class AutoLink implements BluetoothLink.Listener,CameraNetwork.Listener {
     private AlertDialog picker;
     private ArrayAdapter<String> labels;
     private boolean closed,xapp,connected;
+    String source;
     AutoLink(MainActivity a,PairingStore store,boolean initial){this.a=a;this.store=store;this.initial=initial;}
 
     static String[] permissions(){
@@ -75,7 +76,7 @@ final class AutoLink implements BluetoothLink.Listener,CameraNetwork.Listener {
                 storage.execute(()->{
                     try{
                         CameraPair p=store.load();
-                        a.handler.post(()->{if(!closed)bluetooth.connect(p);});
+                        a.handler.post(()->{if(!closed){source=Photo.digest("paired:"+p.serial);bluetooth.connect(p);}});
                     }catch(Exception unavailable){
                         a.diag.problem(PAIR_LOAD_FAIL,unavailable);
                         a.handler.post(()->failed("无法读取本机配对记录，请在「配对管理」中重新配对。"));
@@ -111,6 +112,7 @@ final class AutoLink implements BluetoothLink.Listener,CameraNetwork.Listener {
     @Override public void status(String text){if(!closed)a.note(text,false);}
     @Override public void registered(CameraPair pair){
         if(closed)return;
+        source=Photo.digest("paired:"+pair.serial);
         storage.execute(()->{
             try{store.save(pair);a.diag.mark(PAIRED);}
             catch(Exception e){

@@ -49,6 +49,8 @@ public final class FujiWifi implements Camera {
     private OutputStream output;
     private int nextId = 1, state = -1, count = -1, lastInspected;
     private int[] importHandles;
+    private String source;
+    @Override public String source(){return source;}
     private boolean session;
     private byte[] chunk;
 
@@ -101,7 +103,11 @@ public final class FujiWifi implements Camera {
             if (length < 8 || length > 4096) throw new SocketException("未收到富士相机握手，请检查 Wi-Fi");
             byte[] rest = new byte[length - 8];
             input.readFully(rest);
-            if (kind == 2 && length >= 28) return;
+            if (kind == 2 && length >= 28) {
+                // Exclude the session number. The camera may supply an empty identifier.
+                source=Photo.digest("wifi:"+Arrays.toString(Arrays.copyOfRange(rest,4,20)));
+                return;
+            }
             int why = rest.length >= 4 ? read(rest).getInt() : -1;
             if (kind != 5 || why != BUSY || attempt >= 4)
                 throw new SocketException("相机未同意连接，请在机身上选择 XT Link 后重试");
@@ -353,8 +359,17 @@ public final class FujiWifi implements Camera {
                 catch (ParseException ignored) { /* non-date placeholders exist on some cameras */ }
             }
         }
-        p.format = format;
-        p.time = time;
+        int storage=b.getInt(0);
+        if (!p.name.isEmpty() && (p.format!=format || p.storage!=storage ||
+                (p.time>0 && p.time!=time))) throw new IOException("同一编号的照片已经变化，请重新连接");
+        if(p.name.isEmpty()){
+            p.storage=storage;
+            p.folder=b.getInt(38);
+            p.width=b.getInt(26);
+            p.height=b.getInt(30);
+            p.format=format;
+            p.time=time;
+        }
         // The gallery may return an arbitrary placeholder until D227 is enabled.
         if (realSize) p.size = size == 0xffffffffL ? 0 : size;
         p.name = name;

@@ -14,7 +14,26 @@ final class Album {
         String lower=name.toLowerCase(Locale.ROOT);
         return lower.endsWith(".jpg") || lower.endsWith(".jpeg") || raw(name);
     }
-    static void save(ContentResolver resolver, Camera camera, Photo p, Progress progress) throws IOException {
+    static final class Receipt {
+        final Uri uri;
+        final long size;
+        final boolean recorded;
+        Receipt(Uri uri,long size,boolean recorded){this.uri=uri;this.size=size;this.recorded=recorded;}
+    }
+    static long write(OutputStream file,Camera camera,Photo p,File original,Progress progress)throws IOException{
+        try(CheckedPhoto sink=new CheckedPhoto(new BufferedOutputStream(file,131072),progress::bytes)){
+            if(original==null)camera.download(p,sink);
+            else try(InputStream in=new FileInputStream(original)){
+                byte[] block=new byte[131072];int n;
+                while((n=in.read(block))!=-1)sink.write(block,0,n);
+            }
+            sink.finish(p.size,raw(p.name));
+            p.actualWidth=sink.width();p.actualHeight=sink.height();
+            p.size=sink.bytes();
+            return sink.bytes();
+        }
+    }
+    static Receipt save(ContentResolver resolver,Camera camera,Photo p,File original,ImportStore history,Progress progress) throws IOException {
         if (!image(p.name)) throw new IOException("请选择 JPEG 或 RAF 照片");
         ContentValues values=new ContentValues();
         values.put(MediaStore.Images.Media.DISPLAY_NAME,p.name.replaceAll("[^a-zA-Z0-9_.-]","_"));
@@ -28,13 +47,12 @@ final class Album {
         try {
             OutputStream file=resolver.openOutputStream(uri,"w");
             if(file==null)throw new IOException("无法写入手机，请检查存储空间");
-            try (CheckedPhoto sink=new CheckedPhoto(new BufferedOutputStream(file,131072),progress::bytes)) {
-                camera.download(p,sink);
-                sink.finish(p.size,raw(p.name));
-            }
+            long bytes=write(file,camera,p,original,progress);
+            history.receipt(p,uri,bytes,false);
             values.clear();values.put(MediaStore.Images.Media.IS_PENDING,0);
             if(resolver.update(uri,values,null,null)!=1)throw new IOException("无法将照片加入系统相册");
             visible=true;
+            return new Receipt(uri,bytes,history.receipt(p,uri,bytes,true));
         } finally {
             if(!visible)resolver.delete(uri,null,null);
         }

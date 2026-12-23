@@ -164,7 +164,10 @@ public class XtSmoke {
       for(TextView t:texts(root))if(t.hasOnClickListeners())coord(t);
       Assert.assertTrue(g.getChildAt(0).getContentDescription().toString().contains("DSCF0006.JPG"));
       press(root,"反向");settle(70);Assert.assertTrue(g.getChildAt(0).getContentDescription().toString().contains("DSCF0001.JPG"));
-      press(root,"选本屏");Assert.assertTrue(dump(root).contains("保存 6 张"));
+      press(root,"选本屏");
+      long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(4);
+      while(texts(root).stream().anyMatch(t->"取消读取".contentEquals(t.getText())) && System.nanoTime()<deadline)settle(20);
+      Assert.assertTrue(dump(root).contains("保存 6 张"));
       press(root,"清空");settle(50);
       for(int i:new int[]{0,3}){g.performItemClick(g.getChildAt(i),i,g.getItemIdAtPosition(i));settle(40);}
       press(root,"保存 2 张");

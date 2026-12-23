@@ -19,6 +19,8 @@ final class Diagnostics {
         WIFI_UNAVAILABLE, WIFI_LOST, WIFI_SWITCHED, WIFI_FAIL, CONNECTED, XAPP, CLASSIC,
         SOCKET, RETRY, OPEN_CAMERA, LIST, EMPTY, ALBUM, CAMERA_FAIL, KEEPALIVE_FAIL,
         THUMB_FAIL, SAVE, SAVE_OK, SAVE_STOP, SAVE_FAIL, USB_MISSING, USB_FAIL,
+        CATALOG, CATALOG_STOP, CATALOG_FAIL, CACHE_HIT, RESUME, HISTORY_FAIL,
+        PREVIEW, PREVIEW_FAIL, SMALL_IMAGE, PARK, RETURN,
         CANCEL, IDLE_CLOSE, DISCONNECT, CRASH
     }
     private static final String ROWS="rows";
@@ -63,7 +65,7 @@ final class Diagnostics {
         for(StackTraceElement frame:error.getStackTrace()){
             if(!frame.getClassName().startsWith("cn.xtlink.camera.") || frame.getLineNumber()<=0)continue;
             String source=frame.getFileName();
-            if(source!=null && source.matches("(MainActivity|AutoLink|BleProtocol|BluetoothLink|CameraNetwork|FujiWifi|Gallery|Album|UsbCamera|CardFolder|CheckedPhoto|FeedbackActivity|PairingStore|Ui|CameraArt|Glyph)\\.java")){
+            if(source!=null && source.matches("(MainActivity|AutoLink|BleProtocol|BluetoothLink|CameraNetwork|FujiWifi|Gallery|Album|UsbCamera|CardFolder|CheckedPhoto|FeedbackActivity|PairingStore|Ui|CameraArt|Glyph|ImportStore|ThumbnailCache|Photo|PhotoPreview|PhotoCatalog|Transfer)\\.java")){
                 reason+=" "+source.substring(0,source.length()-5)+"#"+frame.getLineNumber();
                 break;
             }
@@ -83,5 +85,5 @@ final class Diagnostics {
         if(sync)edit.commit();else edit.apply();
     }
     String rows(){return prefs.getString(ROWS,"");}
-    String header(){return "XTLink 1.3 / X-T3 / API "+Build.VERSION.SDK_INT+" / ms";}
+    String header(){return "XTLink 1.4 / X-T3 / API "+Build.VERSION.SDK_INT+" / ms";}
 }

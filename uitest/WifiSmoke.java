@@ -67,6 +67,8 @@ public class WifiSmoke {
     static final class Channels extends SocketFactory implements Closeable {
        final ServerSocket event,preview,listen;
        final java.util.List<Integer> attempts=new java.util.concurrent.CopyOnWriteArrayList<>();
+       volatile int thumbs,infos,downloads,blocks;
+       volatile CountDownLatch metadataGate;
        ServerSocket open()throws IOException{ServerSocket s=new ServerSocket(0,1,LOOPBACK);s.setSoTimeout(6000);return s;}
        Channels()throws IOException{event=open();preview=open();listen=open();}
        @Override public Socket createSocket() {
@@ -114,21 +116,22 @@ public class WifiSmoke {
             out.write(frame, off, Math.min(15739, frame.length - off));
     }
 
-    private static byte[] info(int size) {
+    private static byte[] info(int size,String name,String when,boolean dimensions) {
         ByteBuffer b = little(120);
         b.putInt(0x10000001).putShort((short)0x3801).putShort((short)0).putInt(size);
+        if(dimensions){b.putInt(26,6240);b.putInt(30,4160);}
         b.position(52);
-        for (String s : new String[]{NAME, WHEN}) {
+        for (String s : new String[]{name, when}) {
             b.put((byte)(s.length() + 1)).put(s.getBytes(StandardCharsets.UTF_16LE)).putShort((short)0);
         }
         return b.array();
     }
 
-    enum Scenario { GALLERY, LEGACY, BAD_ID, SHORT_DATA, CANCEL, BLE }
+    enum Scenario { GALLERY, LEGACY, BAD_ID, SHORT_DATA, CANCEL, BLE, VIEW_ONLY, LARGE, RESIZED, CHANGED, MANY, WAIT_INFO }
 
     static void serve(Socket socket, Channels channels, Scenario scenario,
                               CountDownLatch waiting) throws Exception {
-        socket.setSoTimeout(4500);
+        socket.setSoTimeout(scenario==Scenario.LARGE || scenario==Scenario.MANY?12000:6000);
         socket.setTcpNoDelay(true);
         InputStream in = socket.getInputStream();
         OutputStream out = socket.getOutputStream();
@@ -176,7 +179,7 @@ public class WifiSmoke {
                         if (arg == 0xd212) {
                             int state = polls++ == 0 ? 0 : mode;
                             data = little(14).putShort((short)2).putShort((short)0xdf00)
-                                    .putInt(state).putShort((short)0xd222).putInt(1).array();
+                                    .putInt(state).putShort((short)0xd222).putInt(scenario==Scenario.MANY?240:scenario==Scenario.WAIT_INFO?2:1).array();
                         } else if (arg == 0xdf25) data = little(4).putInt(4).array();
                         else if (arg == 0xdf24) data = little(4).putInt(0x2000a).array();
                         else if (arg == 0xdf22) data = little(4).putInt(5).array();
@@ -225,16 +228,27 @@ public class WifiSmoke {
                     case 0x1008:
                         check(mode == 11 || mode == 2 || mode==20, "not in gallery");
                         primed = arg;
-                        data = info(accurate ? FILE.length : 167936);
+                        channels.infos++;
+                        if(scenario==Scenario.WAIT_INFO && arg==2){
+                            check(in.read()==-1,"disconnect during information read must release the blocked socket");return;
+                        }
+                        if(channels.metadataGate!=null && arg==2)channels.metadataGate.await(5,TimeUnit.SECONDS);
+                        if(scenario==Scenario.MANY)Thread.sleep(9);
+                        String name=scenario==Scenario.MANY?String.format(java.util.Locale.US,"DSCF%04d.JPG",arg):NAME;
+                        String when=scenario==Scenario.CHANGED && accurate?"20240809T140115":WHEN;
+                        data=info(accurate ? FILE.length : 167936,name,when,scenario==Scenario.RESIZED);
                         break;
                     case 0x100a:
                         check(primed == arg, "thumbnail needs metadata first");
-                        if (arg == 1) data = PREVIEW; else rc = 0x2010;
+                        channels.thumbs++;
+                        if (arg == 1 || scenario==Scenario.MANY) data = PREVIEW; else rc = 0x2010;
                         break;
                     case 0x101b:
                         check(accurate && primed == arg && arg == 1, "unprimed download");
                         requested = true;
                         int start = b.getInt(), n = b.getInt();
+                        if(start==0)channels.downloads++;
+                        channels.blocks++;
                         check(start == offset && n == Math.min(FILE.length - offset, MIB), "bad offset or size");
                         if (scenario == Scenario.SHORT_DATA && offset > 0) data = new byte[0];
                         else {
@@ -243,7 +257,7 @@ public class WifiSmoke {
                         }
                         break;
                     case 0x1003:
-                        check(!accurate && requested, "download not cleaned up");
+                        check(!accurate && (requested || scenario==Scenario.VIEW_ONLY || scenario==Scenario.CHANGED || scenario==Scenario.MANY), "download not cleaned up");
                         done = true;
                         break;
                     default: throw new AssertionError("unexpected command " + Integer.toHexString(op));
