@@ -47,6 +47,28 @@ public class XtSmoke {
    }
    Assert.fail("missing control "+title);
  }
+ @Test public void photoAndAttributionAvailableOffline() throws Exception {
+   try(ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){
+     MainActivity a=c.get();
+     View home=a.getWindow().getDecorView();
+     ArrayList<View> photos=new ArrayList<>();
+     home.findViewsWithText(photos,"银色富士 X-T3 相机实拍",View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+     Assert.assertEquals(1,photos.size());
+     ImageView photo=(ImageView)photos.get(0);
+     Assert.assertNotNull(photo.getDrawable());
+     Assert.assertEquals(1280,photo.getDrawable().getIntrinsicWidth());
+     Assert.assertEquals(854,photo.getDrawable().getIntrinsicHeight());
+     press(home,"使用帮助");
+     AlertDialog help=(AlertDialog)ShadowDialog.getLatestDialog();
+     help.getButton(DialogInterface.BUTTON_NEUTRAL).performClick();
+     ShadowLooper.idleMainLooper();
+     Dialog credit=ShadowDialog.getLatestDialog();
+     Assert.assertTrue(credit.isShowing());
+     String info=dump(credit.getWindow().getDecorView());
+     Assert.assertTrue(info.contains("Raphaell77") && info.contains("CC BY-SA 4.0"));
+     Assert.assertNull(Shadows.shadowOf(a).getNextStartedActivity());
+   }
+ }
  @Test public void offline() throws Exception {
    Shadows.shadowOf((ConnectivityManager)RuntimeEnvironment.getApplication().getSystemService(Context.CONNECTIVITY_SERVICE)).clearAllNetworks();
    try (ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){

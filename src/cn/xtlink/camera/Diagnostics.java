@@ -83,5 +83,5 @@ final class Diagnostics {
         if(sync)edit.commit();else edit.apply();
     }
     String rows(){return prefs.getString(ROWS,"");}
-    String header(){return "XTLink 1.2 / X-T3 / API "+Build.VERSION.SDK_INT+" / ms";}
+    String header(){return "XTLink 1.3 / X-T3 / API "+Build.VERSION.SDK_INT+" / ms";}
 }

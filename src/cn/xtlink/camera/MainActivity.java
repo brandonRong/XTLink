@@ -204,21 +204,20 @@ public final class MainActivity extends Ui {
         utility(menu,"日志反馈",Glyph.Mark.FEEDBACK,v->showFeedback());
         utility(menu,"使用帮助",Glyph.Mark.HELP,v->help());
 
-        LinearLayout cover=col();pad(cover,17,16);
-        android.graphics.drawable.GradientDrawable shade=shape(DARK,24);
-        shade.setColors(new int[]{0xff1b5549,DARK,0xff0c322d});
-        shade.setOrientation(android.graphics.drawable.GradientDrawable.Orientation.TL_BR);
-        cover.setBackground(shade);add(page,cover,12);
+        LinearLayout panel=col();panel.setBackground(shape(DARK,24));
+        add(page,panel,12);
+        add(panel,new CameraArt(this),0);
+        LinearLayout cover=col();cover.setPadding(dp(17),0,dp(17),dp(16));
+        add(panel,cover,-23);
         LinearLayout top=row();add(cover,top,0);
         TextView type=text("FUJIFILM  X-T3",16,WHITE,true);type.setLetterSpacing(.045f);flex(top,type,0);
         boolean paired=pairs.paired();
         TextView state=text(paired?"已配对":"未配对",12,paired?LIME:WHITE,true);
         state.setBackground(shape(0x22ffffff,16));pad(state,10,5);
         leading(state,Glyph.Mark.BLUETOOTH,16,4);top.addView(state);
-        cover.addView(new CameraArt(this),-1,dp(152));
         String tip=paired?(pairs.automatic()?"相机开机时，打开映渡自动连接":"请开启相机和蓝牙，再点连接")
                 :"配对后，打开映渡尝试自动连接";
-        TextView intro=text(tip,13,0xffe0eee7,false);intro.setGravity(Gravity.CENTER);add(cover,intro,3);
+        TextView intro=text(tip,13,0xffe0eee7,false);add(cover,intro,7);
         connectButton=action(paired?"连接已配对相机":"首次配对",LIME,INK,v->{
             if(active!=null || seeking || automatic!=null){end("已取消连接",false);return;}
             if(pairs.paired())startBluetooth(false,false);else pairingHelp();
@@ -318,8 +317,23 @@ public final class MainActivity extends Ui {
             "手动连接  从机身回放菜单打开「无线通信」，再点「手动连接 X-T3」，选择相机 Wi-Fi 并保留无互联网连接。\n\n"+
             "导入照片  轻触选图，长按看缩略图，点「保存」导入系统相册。要全尺寸 JPEG，请在相机的连接设定中关闭「调手机图尺寸」。无线模式以机身提供的文件为准，RAF 建议用读卡器。\n\n"+
             "USB 直连需支持 OTG 的手机和数据线。先在「连接设定 → 连接模式」选择 USB 读卡器，再关机、接线并开机。如安卓把相机显示为磁盘，请用「读卡器导入」。\n\n"+
-            "传输时保持应用在前台。遇到问题，回首页点「日志反馈」。映渡 1.2 只在本机记录最近的运行步骤，在你确认前不会向 GitHub 发送日志。")
+            "传输时保持应用在前台。遇到问题，回首页点「日志反馈」。映渡 1.3 只在本机记录最近的运行步骤，在你确认前不会向 GitHub 发送日志。")
+            .setNeutralButton("照片来源",(d,i)->photoCredit())
             .setPositiveButton("知道了",null).show();
+    }
+    private void photoCredit(){
+        TextView info=text("",15,INK,false);pad(info,22,16);
+        info.setText(android.text.Html.fromHtml(
+            "<b>X-T3-3.jpg</b> · Raphaell77<br><br>"+
+            "首页采用 Wikimedia Commons 提供的缩放版实拍照片。应用在显示时叠加圆角和底部渐变，照片及其显示改编沿用 CC BY-SA 4.0。<br><br>"+
+            "<a href=\"https://commons.wikimedia.org/wiki/File:X-T3-3.jpg\">查看原作</a>　　 "+
+            "<a href=\"https://creativecommons.org/licenses/by-sa/4.0/\">查看许可</a>",
+            android.text.Html.FROM_HTML_MODE_COMPACT));
+        info.setLinkTextColor(GREEN);
+        info.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
+        ScrollView scroll=new ScrollView(this);scroll.addView(info);
+        new AlertDialog.Builder(this).setTitle("照片来源").setView(scroll)
+            .setPositiveButton("关闭",null).show();
     }
     private Network cameraWifi(){
         if(connectivity==null)return null;

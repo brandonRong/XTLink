@@ -6,7 +6,9 @@
 
 <img src="docs/home.png" alt="映渡的连接首页" width="285"> <img src="docs/feedback.png" alt="反馈页，模拟 USB 未连接" width="285">
 
-*上图为 Android 15 模拟渲染。当前 1.2 版本面向 Android 10 及以上，尚未完成 X-T3 与实体手机的联合测试。*
+*上图为 Android 15 模拟渲染。当前 1.3 版本面向 Android 10 及以上，尚未完成 X-T3 与实体手机的联合测试。*
+
+首页真机照片 [《X-T3-3.jpg》](https://commons.wikimedia.org/wiki/File:X-T3-3.jpg) 由 Raphaell77 拍摄，采用 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) 许可。安装包内置 [Wikimedia Commons 的 1280 像素缩放版](https://thumb.wikimedia.org/wikipedia/commons/thumb/d/df/X-T3-3.jpg/1280px-X-T3-3.jpg)，应用在显示时添加圆角和底部渐变。照片及预览中的照片改编沿用相同许可。可在「使用帮助 → 照片来源」查看署名和原作。
 
 ## 第一次连接
 
