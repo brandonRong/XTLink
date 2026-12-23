@@ -1,0 +1,51 @@
+name: Sync releases to GitCode
+
+on:
+  release:
+    types: [published, edited, released]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Exact published GitHub tag, including the v prefix if present"
+        required: true
+        type: string
+      mode:
+        description: "Verify existing files, check GitCode upload access, or sync the release"
+        type: choice
+        options: [verify, check-access, sync]
+        default: verify
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gitcode-release-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    if: >-
+      github.repository == 'brandonRong/XTLink' &&
+      !github.event.repository.private &&
+      ((github.event_name == 'release' && !github.event.release.draft) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Load the publisher from main, never from a release archive
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Test the publisher without credentials
+        run: python3 -I -m unittest discover -s .github/scripts -p 'test_gitcode_release.py'
+      - name: Verify tags and mirror all published assets
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          RELEASE_ID: ${{ github.event.release.id }}
+          SYNC_MODE: ${{ inputs.mode || 'sync' }}
+          GH_TOKEN: ${{ github.token }}
+          GITCODE_TOKEN: ${{ inputs.mode != 'verify' && secrets.GITCODE_TOKEN || '' }}
+        run: python3 -I .github/scripts/gitcode_release.py
