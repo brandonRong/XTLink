@@ -5,7 +5,7 @@ import android.graphics.drawable.Drawable;
 
 /** Small line icons, all drawn on the same 24-unit grid. */
 final class Glyph extends Drawable {
-    enum Mark { FEEDBACK, HELP, BLUETOOTH, CAMERA, WIFI, SETTINGS, USB, CARD, NEXT, BACK, ORDER }
+    enum Mark { STUDIO, FEEDBACK, HELP, BLUETOOTH, CAMERA, WIFI, SETTINGS, USB, CARD, NEXT, BACK, ORDER }
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path=new Path();
     private final Mark mark;
@@ -39,6 +39,10 @@ final class Glyph extends Drawable {
             case BLUETOOTH:
                 path.moveTo(5,6);path.lineTo(18,17);path.lineTo(11,22);
                 path.lineTo(11,2);path.lineTo(18,7);path.lineTo(5,18);break;
+            case STUDIO:
+                c.drawRoundRect(3,4,21,20,3,3,p);c.drawCircle(8,9,1.45f,p);
+                path.moveTo(4,17);path.lineTo(9,13);path.lineTo(12,15);
+                path.lineTo(16,10);path.lineTo(21,15);break;
             case CAMERA:
                 path.moveTo(4,7);path.lineTo(7,7);path.lineTo(9,4);path.lineTo(15,4);
                 path.lineTo(17,7);path.lineTo(20,7);path.quadTo(22,7,22,9);

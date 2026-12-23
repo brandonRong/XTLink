@@ -127,6 +127,18 @@ public class GallerySmoke {
         grid.dispatchTouchEvent(e);e.recycle();
     }
 
+    @Test public void studioOpensPublishedJpegs()throws Exception{
+        connect();tap(0);tap(1);press("工具");XtSmoke.settle(90);
+        ListView tools=popup().getListView();
+        int pos=-1;
+        for(int i=0;i<tools.getCount();i++)if(tools.getItemAtPosition(i).toString().contains("照片工坊"))pos=i;
+        assertTrue(pos>=0);choose(pos);button(DialogInterface.BUTTON_POSITIVE);
+        waitFor(()->album.published.size()==2 && has(root,"本次已存 2 张"));
+        ShadowActivity.IntentForResult launch=Shadows.shadowOf(a).getNextStartedActivityForResult();
+        assertNotNull(launch);assertEquals("cn.xtlink.camera.StudioActivity",launch.intent.getComponent().getClassName());
+        assertEquals(Arrays.asList(media(1),media(2)),launch.intent.getParcelableArrayListExtra("studio-files"));
+        System.out.println("PASS save selected JPEGs -> studio receives the two published MediaStore items");
+    }
     @Test public void quickReturnGridAndDrag()throws Exception{
         connect();assertEquals(3,grid().getNumColumns());
         View left=grid().getChildAt(0),right=grid().getChildAt(2);

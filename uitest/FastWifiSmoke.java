@@ -191,15 +191,18 @@ public class FastWifiSmoke {
         XtSmoke.press(root,"清空");disconnect();
         System.out.println("PASS same handle and filename with a changed camera date: no download and no published row");
     }
-    @Test public void disconnectDuringBlockedNextThumbnailStillQueuesSelectedPhoto()throws Exception{
+    @Test public void resumeWhenNextThumbnailStalls()throws Exception{
         connect(WifiSmoke.Scenario.WAIT_INFO);
         assertEquals(2,channels.infos);assertEquals(1,channels.thumbs);
         select();XtSmoke.press(root,"保存 1 张");XtSmoke.settle(80);
         XtSmoke.press(root,"断开");XtSmoke.settle(60);
         dialog().getButton(DialogInterface.BUTTON_POSITIVE).performClick();
-        XtSmoke.settle(250);
+        // Pump the UI until the disconnect dialog has actually been handled.
+        // Import receipts are committed on a separate worker and must survive disconnect.
+        assertFalse("Check SQLite temp path. "+rows(),rows().contains("HISTORY_FAIL"));
+        WifiSmoke.await(root,"待续传 1 张",peer);
         peer.get(3,TimeUnit.SECONDS);
-        assertTrue(XtSmoke.dump(root),WifiSmoke.has(root,"待续传 1 张"));
+        assertFalse(rows(),rows().contains("HISTORY_FAIL"));
         assertEquals(0,channels.downloads);assertTrue(media.published.isEmpty());channels.close();
         ctl.close();
         ctl=Robolectric.buildActivity(MainActivity.class).setup();
@@ -242,6 +245,28 @@ public class FastWifiSmoke {
         System.out.println("PASS selected all "+shown+" original on-screen entries during an interrupted metadata read and scroll");
     }
 
+    @Test public void reconnectHintsCannotBeSelectedEarly()throws Exception{
+        connect(WifiSmoke.Scenario.MANY);
+        int children=grid().getChildCount();
+        String last=String.format(java.util.Locale.US,"DSCF%04d.JPG",children);
+        WifiSmoke.await(root,last,peer);XtSmoke.settle(150);
+        assertEquals(children,channels.thumbs);disconnect();
+        CountDownLatch gate=new CountDownLatch(1);
+        connect(WifiSmoke.Scenario.MANY,gate);
+        try{
+            WifiSmoke.await(root,"缓存",peer);
+            assertTrue(rows(),rows().contains("INDEX_HIT"));
+            assertEquals(0,channels.thumbs);
+            GridView list=grid();
+            list.performItemClick(list.getChildAt(1),1,list.getItemIdAtPosition(1));XtSmoke.settle(45);
+            assertFalse("cannot select an unverified hint",WifiSmoke.has(root,"保存 1 张"));
+        }finally{gate.countDown();}
+        WifiSmoke.await(root,last,peer);XtSmoke.settle(150);
+        assertEquals(0,channels.thumbs);assertEquals(0,channels.downloads);
+        assertEquals(children,channels.infos);assertFalse(WifiSmoke.has(root,"缓存"));
+        disconnect();
+        System.out.println("PASS warm directory: "+children+" cached thumbnails, zero re-downloads, disabled until verified");
+    }
     @Test public void largeCatalogStaysLazyAndCancellable()throws Exception{
         connect(WifiSmoke.Scenario.MANY);
         assertEquals(240,grid().getCount());

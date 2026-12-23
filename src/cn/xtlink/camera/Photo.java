@@ -10,6 +10,12 @@ public final class Photo {
     public volatile String name = "";
     public volatile long size, time;
     public volatile int format, width, height, storage, folder;
+    volatile int slot, stars=-1;
+    volatile boolean protectedFile,checkedStars;
+    boolean wireless;
+    // USB storage is already part of the identity. Partition the Wi-Fi gallery only when
+    // firmware aliases storage IDs across two slots. Keep the existing primary-slot receipts.
+    String partition(){return slot<=1 || !wireless?"":":slot-"+slot;}
     volatile int actualWidth,actualHeight;
     boolean smaller(){
         return actualWidth>0 && actualHeight>0 && width>0 && height>0 &&

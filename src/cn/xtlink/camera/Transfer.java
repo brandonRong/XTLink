@@ -20,15 +20,19 @@ final class Transfer implements Runnable {
     private final Listener listener;
     volatile boolean stop;
     private int completed;
-    private long total,started;
-    boolean smaller,untracked;
+    private long total,started,elapsed;
+    private boolean localCopy;
+    boolean smaller,untracked,movies,pictures;
+    String destination(){return movies?(pictures?"Pictures 和 Movies 下的 XTLink":"Movies/XTLink"):"Pictures/XTLink";}
     String error;
     private String lastPixels="";
     Transfer(MainActivity a,MainActivity.Session s,PhotoCatalog catalog,List<Photo> files,Listener listener){
         this.a=a;this.session=s;this.catalog=catalog;this.files=files;this.listener=listener;
     }
     String report(){
-        return String.format(Locale.CHINA,"本次已存 %d 张  ·  %.1f MB",completed,total/1048576d)+lastPixels;
+        String time=total>0 && elapsed>=200?String.format(Locale.CHINA,
+                localCopy?"  ·  用时 %.1f 秒":"  ·  %.1f 秒  ·  %.1f MB/s",elapsed/1000d,1000d*total/1048576d/elapsed):"";
+        return String.format(Locale.CHINA,"本次已存 %d "+(movies?"项":"张")+"  ·  %.1f MB",completed,total/1048576d)+lastPixels+time;
     }
     void start(){
         // A thumbnail read can stall on the camera worker. Commit the user's intent independently,
@@ -55,6 +59,7 @@ final class Transfer implements Runnable {
             }
         }
         if(session.stopped)return;
+        elapsed=SystemClock.elapsedRealtime()-started;
         if(smaller)a.diag.mark(SMALL_IMAGE);
         if(error==null)a.diag.mark(stop?SAVE_STOP:SAVE_OK);
         Set<String> pending=catalog.store.pending(catalog.source);
@@ -65,6 +70,7 @@ final class Transfer implements Runnable {
         long before=total;
         long[] last={0};
         File original=session.preview.original(p);
+        if(original!=null)localCopy=true;
         String name=(index+1)+" / "+files.size()+"    "+p.name;
         session.ui(()->listener.progress(name,1000*index/files.size()));
         Album.Receipt receipt=Album.save(a.getContentResolver(),session.camera,p,original,catalog.store,count->{
@@ -83,6 +89,7 @@ final class Transfer implements Runnable {
         if(!receipt.recorded)untracked=true;
         if(p.smaller())smaller=true;
         if(files.size()==1 && p.actualWidth>0)lastPixels="  ·  "+p.actualWidth+" × "+p.actualHeight;
+        if(Album.video(p.name))movies=true;else pictures=true;
         completed++;total+=receipt.size;
         session.ui(()->listener.stored(p));
     }

@@ -26,7 +26,7 @@ import javax.net.SocketFactory;
  * Fujifilm Wireless Communication and Bluetooth-initiated Wi-Fi albums.
  * Wire references: petabyt/libfuji (src/fujiptp.h, src/fuji.c), ISO 15740,
  * and maam00/fujikit docs/FUJIFILM-PROTOCOL.md sections 5.3-5.6.
- * Session properties below concern image transfer only. No shutter or card writes.
+ * Independent album and explicit live-view operations. No deletion or file editing.
  */
 public final class FujiWifi implements Camera {
     private static final int OPEN = 0x1002, CLOSE = 0x1003, INFO = 0x1008, THUMB = 0x100a;
@@ -49,6 +49,12 @@ public final class FujiWifi implements Camera {
     private OutputStream output;
     private int nextId = 1, state = -1, count = -1, lastInspected;
     private int[] importHandles;
+    private int cardSlot,remoteVersion=-1;
+    private boolean queued;
+    @Override public int slot(){return cardSlot;}
+    @Override public boolean onCameraQueue(){return queued;}
+    boolean supportsLive(){return !queued && remoteVersion>=0 && (importHandles!=null || view!=null);}
+    boolean switchable(){return !queued && (cardSlot==1 || cardSlot==2);}
     private String source;
     @Override public String source(){return source;}
     private boolean session;
@@ -137,14 +143,21 @@ public final class FujiWifi implements Camera {
                 pause(150);
                 poll();
             }
-            if (state == 1 || state == 3)
-                throw new IOException("请从相机的「无线通信」进入，退出单张发送或电脑自动保存");
+            if(state==1){
+                // In multiple-transfer mode the current selection is always exposed as handle 1.
+                // Never reinterpret this as a full-card listing or acknowledge a file by deleting it.
+                set16(CLIENT,1);queued=true;command.setSoTimeout(15000);
+                status.show("机身已选择发送照片，请核对后接收");
+                return;
+            }
+            if(state==3)throw new IOException("请退出电脑自动保存，在相机上打开「无线通信」");
 
             boolean extended = xappHandoff && (state == 2 || state == 6 || state == 20);
             int remote = -1;
             if (state == 6 || extended) {
                 optionalNumber(VIEW_VER);
                 remote = optionalNumber(REMOTE_VER);
+                remoteVersion=remote;
             }
             // The BLE advertisement identifies the profile. RemoteVersion alone
             // does not prove which gallery protocol a firmware revision accepts.
@@ -186,7 +199,10 @@ public final class FujiWifi implements Camera {
 
     private void queryCard() throws IOException {
         // Some firmware rejects the optional slot query despite allowing browsing.
-        try { optionalNumber(0xd244); }
+        try {
+            int value=optionalNumber(0xd244);
+            if(value==1 || value==2)cardSlot=value;
+        }
         catch (Refused unsupportedCardQuery) { /* keep the card chosen on the body */ }
     }
 
@@ -217,6 +233,10 @@ public final class FujiWifi implements Camera {
             if (version.length != 4) throw new IOException("相机相册版本数据不完整");
             set32(XAPP_VER, read(version).getInt());
         }
+        return readCard();
+    }
+
+    private int[] readCard()throws IOException{
         set16(RESIZE, 0);
         set16(TRUE_SIZE, 0);
         if (state != 2) queryCard();
@@ -232,6 +252,10 @@ public final class FujiWifi implements Camera {
         optionalRead(0x9050);
         optionalRead(GET, 0xd22b);
         optionalRead(0x9053, 0, 30000);
+        return handles();
+    }
+
+    private int[] handles()throws IOException{
         int reported = optionalNumber(IMPORT_COUNT);
         byte[] list = optionalRead(GET, HANDLES);
         // A gallery count is not a handle range. Keep gaps left by deleted photos.
@@ -284,6 +308,100 @@ public final class FujiWifi implements Camera {
         s.connect(new InetSocketAddress(command.getInetAddress(), port), 3000);
     }
 
+    private final LiveView.Exposure exposure=new LiveView.Exposure();
+    private volatile LiveView live;
+    private int captureSession=-1;
+    private volatile int[] sensitivity=new int[0];
+    int[] availableIso(){return sensitivity.clone();}
+    void setIso(int value)throws IOException{
+        begin();
+        try{
+            requireLive();
+            for(int supported:sensitivity)if(supported==value){set32(0xd02a,value);return;}
+            throw new IOException("机身未提供这个 ISO");
+        }finally{serial.unlock();}
+    }
+    private boolean locked;
+
+    LiveView startLive()throws IOException{
+        begin();
+        try{
+            if(!supportsLive() || live!=null || captureSession>=0)throw new IOException("当前连接不支持取景，请在相机上打开「无线通信」后重连");
+            int stale=view==null?0:view.getInputStream().available();
+            set16(STATE,6);
+            // Legacy Camera Remote retains the two sockets negotiated on entry. An XApp album
+            // negotiates the extended capture version before opening its sockets for the first time.
+            if(importHandles!=null){
+                set16(CLIENT,22);
+                int version=optionalNumber(0xdf2a);
+                if(version>=0)set32(0xdf2a,version);
+            }else{
+                poll();set16(CLIENT,5);
+                if(optionalNumber(REMOTE_VER)<0)throw new IOException("相机未提供遥控版本");
+                set32(REMOTE_VER,0x2000c);poll();
+            }
+            sensitivity=LiveView.sensitivity(optionalRead(0x902b));
+            request(0x101c,0,0);captureSession=nextId-1;
+            poll();pause(60);
+            if(view==null){
+                events=wifi.createSocket();connectAuxiliary(events,55741);
+                view=wifi.createSocket();connectAuxiliary(view,55742);
+            }
+            live=new LiveView(view,events,stale);
+            return live;
+        }finally{serial.unlock();}
+    }
+    private void requireLive()throws IOException{
+        if(live==null || captureSession<0)throw new IOException("请先打开实时取景");
+    }
+    String statusLive()throws IOException{
+        begin();try{requireLive();poll();return exposure.label();}finally{serial.unlock();}
+    }
+    // Coordinates are one-based, packed as row, column, 02, 03 on the older remote protocol.
+    // A successful response acknowledges the command, not a guarantee of optical focus.
+    void focus(int x,int y)throws IOException{
+        if(x<1 || x>13 || y<1 || y>7)throw new IllegalArgumentException("焦点超出取景范围");
+        begin();
+        try{requireLive();request(0x9026,0x03020000|(x<<8)|y);locked=true;}
+        finally{serial.unlock();}
+    }
+    void unlockFocus()throws IOException{
+        begin();try{requireLive();request(0x9027);locked=false;}finally{serial.unlock();}
+    }
+    enum Control {
+        SPEED(0x902c),APERTURE(0x902d),COMPENSATION(0x902e);
+        final int op;
+        Control(int op){this.op=op;}
+    }
+    void adjust(Control control,boolean up)throws IOException{
+        begin();try{requireLive();request(control.op,up?1:0);}finally{serial.unlock();}
+    }
+    void shutter()throws IOException{
+        begin();
+        try{requireLive();request(0x100e,0,0);}
+        finally{serial.unlock();}
+    }
+    List<Photo> endLive()throws IOException{
+        begin();
+        try{
+            requireLive();live.stop();live=null;
+            if(locked){
+                try{request(0x9027);}catch(Refused ignored){/* release may already have happened */}
+                locked=false;
+            }
+            poll();request(0x1018,captureSession);captureSession=-1;
+            lastInspected=0;count=-1;
+            if(importHandles==null){
+                enterGallery();
+                if(count<0)count=optionalNumber(COUNT);
+            }else{
+                set16(STATE,6);poll();poll();set16(CLIENT,20);poll();
+                importHandles=readCard();
+            }
+            return list();
+        }finally{serial.unlock();}
+    }
+
     private void enterGallery() throws IOException {
         poll();
         set16(STATE, 6);
@@ -307,6 +425,7 @@ public final class FujiWifi implements Camera {
             int property = b.getShort() & 65535, value = b.getInt();
             if (property == STATE) state = value;
             if (property == COUNT) count = value;
+            exposure.change(property,value);
         }
     }
 
@@ -316,9 +435,54 @@ public final class FujiWifi implements Camera {
         finally { serial.unlock(); }
     }
 
+    @Override public List<Photo> refresh()throws IOException{
+        begin();
+        try{
+            poll();lastInspected=0;
+            if(queued){
+                if(state!=1)return new ArrayList<>();
+            }else if(importHandles!=null){
+                if(cardSlot!=0){
+                    int old=cardSlot;queryCard();
+                    if(old!=cardSlot)throw new IOException("回放卡槽已变化，请重新连接");
+                }
+                importHandles=handles();
+            }else{
+                int current=optionalNumber(COUNT);
+                if(current>=0)count=current;
+            }
+            return list();
+        }finally{serial.unlock();}
+    }
+    List<Photo> switchSlot(int to)throws IOException{
+        begin();
+        try{
+            if(!switchable() || to<1 || to>2)throw new IOException("当前模式不能切换卡槽");
+            if(to==cardSlot)return list();
+            // This is the viewing slot property. Never change the recording-slot setting.
+            exchange(SET,new byte[]{(byte)to},new int[]{0xd244},null);
+            lastInspected=0;count=-1;
+            poll();
+            int actual=optionalNumber(0xd244);
+            if(actual!=to)throw new IOException("相机未确认目标卡槽，请在机身回放菜单中选卡后重新连接");
+            cardSlot=actual;
+            if(importHandles!=null)importHandles=readCard();
+            else{
+                poll();
+                if(count<0)count=optionalNumber(COUNT);
+            }
+            if(cardSlot!=to)throw new IOException("机身回放卡槽发生变化，请重新连接");
+            return list();
+        }finally{serial.unlock();}
+    }
     @Override public List<Photo> list() throws IOException {
         begin();
         try {
+            if(queued){
+                List<Photo> next=new ArrayList<>();
+                if(state==1)next.add(new Photo(1));
+                return next;
+            }
             if (importHandles != null) {
                 List<Photo> result = new ArrayList<>(importHandles.length);
                 for (int i = importHandles.length - 1; i >= 0; --i) result.add(new Photo(importHandles[i]));
@@ -362,7 +526,12 @@ public final class FujiWifi implements Camera {
         int storage=b.getInt(0);
         if (!p.name.isEmpty() && (p.format!=format || p.storage!=storage ||
                 (p.time>0 && p.time!=time))) throw new IOException("同一编号的照片已经变化，请重新连接");
+        if(!p.name.isEmpty() && (p.slot!=cardSlot || p.folder!=b.getInt(38) ||
+                !realSize && (p.width!=b.getInt(26) || p.height!=b.getInt(30))))
+            throw new IOException("相机目录已变化，请刷新或重连");
+        p.protectedFile=(b.getShort(6)&65535)==1;
         if(p.name.isEmpty()){
+            p.slot=cardSlot;p.wireless=true;
             p.storage=storage;
             p.folder=b.getInt(38);
             p.width=b.getInt(26);
@@ -398,39 +567,49 @@ public final class FujiWifi implements Camera {
         } finally { serial.unlock(); }
     }
 
-    @Override public void download(Photo p, OutputStream out) throws IOException {
-        begin();
-        try {
-            poll();
-            if (importHandles != null) set16(RESIZE, 2); // request the original JPEG
-            try {
-                downloadSized(p, out);
-            } finally {
-                if (importHandles != null && !closed.get() && !command.isClosed()) set16(RESIZE, 0);
-            }
-        } finally { serial.unlock(); }
+    @Override public byte[] header(Photo p,int maximum)throws IOException{
+        if(queued || maximum<=0 || maximum>CHUNK)return null;
+        java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream(maximum);
+        readFile(p,bytes,maximum);
+        return bytes.toByteArray();
     }
 
-    private void downloadSized(Photo p, OutputStream out) throws IOException {
-        set16(TRUE_SIZE, 1);
-        try {
-            info(p, true);
-            if (p.size <= 0) throw new IOException("相机未报告实际文件大小");
-            if (chunk == null) chunk = new byte[CHUNK];
-            long offset = 0;
-            while (offset < p.size) {
-                int ask = (int) Math.min(CHUNK, p.size - offset);
-                int n = exchange(PARTIAL, null, new int[]{p.id, (int)offset, ask}, chunk).length;
-                if (n <= 0 || n > ask) throw new IOException("相机传输数据长度不符");
-                out.write(chunk, 0, n);
-                offset += n;
+    @Override public void download(Photo p,OutputStream out)throws IOException{
+        readFile(p,out,Long.MAX_VALUE);
+    }
+
+    private void readFile(Photo p,OutputStream out,long maxBytes)throws IOException{
+        begin();
+        try{
+            poll();
+            String lower=p.name.toLowerCase(Locale.ROOT);
+            // A resized preview may omit MakerNotes. Get the original for rating reads too.
+            boolean original=importHandles!=null && (lower.endsWith(".jpg") || lower.endsWith(".jpeg"));
+            if(original)set16(RESIZE,2);
+            try{
+                set16(TRUE_SIZE,1);
+                try{
+                    info(p,true);
+                    if(p.size<=0)throw new IOException("相机未报告实际文件大小，大视频请用读卡器");
+                    if(chunk==null)chunk=new byte[CHUNK];
+                    long limit=Math.min(p.size,maxBytes);
+                    long offset=0;
+                    while(offset<limit){
+                        int ask=(int)Math.min(CHUNK,limit-offset);
+                        int n=exchange(PARTIAL,null,new int[]{p.id,(int)offset,ask},chunk).length;
+                        if(n<=0 || n>ask)throw new IOException("相机传输数据长度不符");
+                        out.write(chunk,0,n);offset+=n;
+                    }
+                }finally{
+                    if(!closed.get() && !command.isClosed()){
+                        if(importHandles==null)poll();
+                        set16(TRUE_SIZE,0);
+                    }
+                }
+            }finally{
+                if(original && !closed.get() && !command.isClosed())set16(RESIZE,0);
             }
-        } finally {
-            if (!closed.get() && !command.isClosed()) {
-                if (importHandles == null) poll();
-                set16(TRUE_SIZE, 0);
-            }
-        }
+        }finally{serial.unlock();}
     }
 
     private int optionalNumber(int property) throws IOException {
@@ -461,14 +640,33 @@ public final class FujiWifi implements Camera {
         return exchange(op, null, params, null).data;
     }
 
+    // A command's property number is useful for diagnosis. Never record handles,
+    // offsets, coordinates, camera strings, or the value being set.
+    private static String diagnosticOp(int op,int[] args){
+        return op==GET || op==SET ? String.format(Locale.ROOT,"PTP%04X.%04X",op,args[0]) :
+                String.format(Locale.ROOT,"PTP%04X",op);
+    }
+
+    static final class LinkFailure extends SocketException {
+        final String label;
+        LinkFailure(int op,int[] args,IOException cause){
+            super(String.format(Locale.US,"%s（指令 %04X），请重新连接",
+                    cause instanceof SocketTimeoutException?"相机响应超时":
+                    cause instanceof EOFException?"相机已断开":"相机连接异常",op));
+            initCause(cause);
+            label=diagnosticOp(op,args)+(cause instanceof SocketTimeoutException?"/TIMEOUT":
+                    cause instanceof EOFException?"/EOF":"/SOCKET");
+        }
+    }
+
     static final class Refused extends IOException {
-        final int operation;
+        final String label;
         final int code;
         Refused(int op, int[] args, int code) {
             super(String.format(Locale.US, "相机返回 %04X（指令 %04X%s）", code, op,
                     op == GET || op == SET ? String.format(Locale.US, " %04X", args[0]) : ""));
             this.code = code;
-            this.operation = op;
+            label=diagnosticOp(op,args)+String.format(Locale.ROOT,"/%04X",code);
         }
         boolean unsupported() { return code == 0x2005 || code == 0x200a; }
     }
@@ -481,7 +679,7 @@ public final class FujiWifi implements Camera {
     // After init the stream carries little-endian USB PTP containers, not regular PTP/IP.
     private Reply exchange(int op, byte[] value, int[] params, byte[] target) throws IOException {
         for (int attempt = 0; ; ++attempt) {
-            if (closed.get() && op != CLOSE) throw new SocketException("连接已关闭");
+            if (closed.get() && op != CLOSE && op!=0x1018 && op!=0x9027) throw new SocketException("连接已关闭");
             int id = nextId++;
             int length = 12 + 4 * params.length;
             ByteBuffer send = le(length + (value == null ? 0 : 12 + value.length));
@@ -494,16 +692,13 @@ public final class FujiWifi implements Camera {
                 output.write(send.array());
                 return response(op, id, params, target);
             } catch (Refused e) {
-                if (e.code != BUSY || attempt >= 4) throw e;
+                // A retry could fire the shutter twice or add a second exposure step.
+                if (op==0x100e || (op>=0x9026 && op<=0x902e && op!=0x902b) ||
+                        e.code != BUSY || attempt >= 4) throw e;
                 pause(120);
             } catch (IOException e) {
                 releaseSockets();
-                String detail = e instanceof SocketTimeoutException ? "相机响应超时" :
-                        (e instanceof EOFException ? "相机已断开" : "相机连接异常");
-                SocketException problem = new SocketException(String.format(Locale.US,
-                        "%s（指令 %04X），请重新连接", detail, op));
-                problem.initCause(e);
-                throw problem;
+                throw new LinkFailure(op,params,e);
             }
         }
     }
@@ -547,6 +742,9 @@ public final class FujiWifi implements Camera {
     private void finishSession() {
         try {
             command.setSoTimeout(600);
+            if(live!=null)live.stop();
+            if(locked)try{request(0x9027);}catch(Refused ignored){}
+            if(captureSession>=0)try{request(0x1018,captureSession);}catch(Refused ignored){}
             request(CLOSE);
             output.write(le(8).putInt(8).putInt(-1).array());
         } catch (IOException ignored) {

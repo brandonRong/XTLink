@@ -37,8 +37,8 @@ final class PhotoCatalog {
         if(ready.contains(p))return true;
         if(unsupported.contains(p))return false;
         if(p.name.isEmpty())camera.inspect(p);
-        if(!Album.image(p.name)){unsupported.add(p);failed.remove(p);return false;}
-        p.identify(source);
+        if(!Album.supported(p.name)){unsupported.add(p);failed.remove(p);return false;}
+        p.identify(source+p.partition());
         if(p.key!=null){
             Photo other=identities.putIfAbsent(p.key,p);
             if(other!=null && other!=p){
@@ -79,15 +79,20 @@ final class PhotoCatalog {
 
     static final class Filter {
         String day;
-        int type; // 0 all, 1 JPEG, 2 RAF
+        int type; // 0 all, 1 JPEG, 2 RAF, 3 movie
+        int minStars,slot;
+        boolean protectedOnly;
         boolean fresh;
         Filter(){}
-        Filter(Filter f){day=f.day;type=f.type;fresh=f.fresh;}
-        boolean active(){return fresh || type!=0 || day!=null;}
+        Filter(Filter f){day=f.day;type=f.type;fresh=f.fresh;slot=f.slot;minStars=f.minStars;protectedOnly=f.protectedOnly;}
+        boolean active(){return fresh || type!=0 || day!=null || slot!=0 || protectedOnly || minStars>0;}
         String label(){
             List<String> names=new ArrayList<>();
             if(day!=null)names.add(day);
-            if(type!=0)names.add(type==1?"JPEG":"RAF");
+            if(type!=0)names.add(type==1?"JPEG":type==2?"RAF":"视频");
+            if(minStars>0)names.add(minStars+"★及以上");
+            if(protectedOnly)names.add("机身保护");
+            if(slot!=0)names.add("卡 "+slot);
             if(fresh)names.add("未保存");
             return String.join(" · ",names);
         }
@@ -98,7 +103,9 @@ final class PhotoCatalog {
         if(!ready.contains(p))return false;
         if(f.fresh && saved.containsKey(p))return false;
         if(f.day!=null && !f.day.equals(day(p)))return false;
-        return f.type==0 || (f.type==2)==Album.raw(p.name);
+        if(f.slot!=0 && p.slot!=f.slot || f.minStars>0 && p.stars<f.minStars ||
+                f.protectedOnly && !p.protectedFile)return false;
+        return f.type==0 || f.type==(Album.video(p.name)?3:Album.raw(p.name)?2:1);
     }
     Map<String,Integer> dates(Filter f){
         Map<String,Integer> groups=new TreeMap<>(Collections.reverseOrder());

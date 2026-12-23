@@ -88,7 +88,8 @@ public final class UsbCamera implements Camera {
             HashSet<Integer> seen = new HashSet<>();
             List<Photo> photos = new ArrayList<>();
             boolean enumerated = false;
-            for (int storageId : storageIds) {
+            for (int index=0;index<storageIds.length;index++) {
+                int storageId=storageIds[index],slot=index+1;
                 checkOpen();
                 // Zero format = all formats (also RAF), zero parent = all levels, not just root.
                 int[] handles = mtp.getObjectHandles(storageId, 0, 0);
@@ -98,13 +99,13 @@ public final class UsbCamera implements Camera {
                 // Some cameras only expose the DCIM folder to a whole-card request.
                 if (root != null && root.length > 0 &&
                         (handles == null || handles.length <= root.length)) {
-                    walkFolders(storageId, root, seen, photos);
+                    walkFolders(storageId, slot, root, seen, photos);
                     continue;
                 }
                 if (handles == null) continue;
                 for (int i = handles.length - 1; i >= 0; --i) {
                     int h = handles[i];
-                    if (h != 0 && h != -1 && seen.add(h)) photos.add(new Photo(h));
+                    if (h != 0 && h != -1 && seen.add(h)){Photo p=new Photo(h);p.slot=slot;p.storage=storageId;photos.add(p);}
                 }
             }
             if (!enumerated) throw new IOException("无法读取相机目录，请检查 USB 读卡器模式");
@@ -112,7 +113,7 @@ public final class UsbCamera implements Camera {
         }));
     }
 
-    private void walkFolders(int storageId, int[] root, HashSet<Integer> seen,
+    private void walkFolders(int storageId, int slot, int[] root, HashSet<Integer> seen,
                              List<Photo> photos) throws IOException {
         ArrayDeque<int[]> pending = new ArrayDeque<>();
         pending.add(root);
@@ -130,7 +131,7 @@ public final class UsbCamera implements Camera {
                     pending.add(children);
                 } else {
                     Photo p = new Photo(id);
-                    fill(p, info);
+                    p.slot=slot;fill(p, info);
                     photos.add(p);
                 }
             }
@@ -146,6 +147,7 @@ public final class UsbCamera implements Camera {
 
     private static void fill(Photo p, MtpObjectInfo info) {
         p.format = info.getFormat();
+        p.protectedFile=info.getProtectionStatus()==1;
         p.storage=info.getStorageId();
         p.folder=info.getParent();
         p.width=info.getImagePixWidth();
@@ -166,6 +168,35 @@ public final class UsbCamera implements Camera {
         return await(submit(() -> mtp.getThumbnail(p.id)));
     }
 
+    private void verify(Photo original)throws IOException{
+        MtpObjectInfo info=mtp.getObjectInfo(original.id);
+        if(info==null)throw new IOException("USB 文件已不可用，请刷新胶卷");
+        Photo current=new Photo(original.id);fill(current,info);
+        if(!current.name.equals(original.name) || current.time!=original.time ||
+                current.storage!=original.storage || current.folder!=original.folder ||
+                current.format!=original.format || (current.size>0 && original.size>0 && current.size!=original.size))
+            throw new IOException("USB 文件已变化，请刷新胶卷");
+    }
+    @Override public byte[] header(Photo p,int maximum)throws IOException {
+        return await(submit(()->{
+            verify(p);
+            int ask=(int)(p.size>0?Math.min(maximum,p.size):maximum);
+            byte[] buffer=new byte[ask];
+            int at=0;
+            byte[] part=buffer;
+            while(at<ask){
+                checkOpen();
+                long n=mtp.getPartialObject(p.id,at,ask-at,part);
+                if(n==0)break;
+                if(n<0 || n>ask-at)throw new IOException("USB 文件头长度异常");
+                if(at!=0)System.arraycopy(part,0,buffer,at,(int)n);
+                at+=(int)n;
+                if(at<ask && part==buffer)part=new byte[ask-at];
+            }
+            return at==0?null:at==ask?buffer:java.util.Arrays.copyOf(buffer,at);
+        }));
+    }
+
     @Override public void download(Photo p, OutputStream out) throws IOException {
         if (p.format == MtpConstants.FORMAT_ASSOCIATION) throw new IOException("不能导入文件夹");
         // The driver streams a single GetObject into a pipe, even for large RAW files.
@@ -177,6 +208,7 @@ public final class UsbCamera implements Camera {
                 transfer = submit(() -> {
                     try (ParcelFileDescriptor writer = pipe[1]) {
                         checkOpen();
+                        verify(p);
                         return mtp.importFile(p.id, writer);
                     }
                 });
@@ -184,7 +216,7 @@ public final class UsbCamera implements Camera {
                 pipe[1].close();
                 throw e;
             }
-            byte[] buffer = new byte[128 * 1024];
+            byte[] buffer = new byte[256 * 1024];
             long total = 0;
             int n;
             while ((n = in.read(buffer)) != -1) {
@@ -194,9 +226,31 @@ public final class UsbCamera implements Camera {
                 out.write(buffer, 0, n);
             }
             checkOpen();
-            if (!await(transfer) || total == 0 || (p.size > 0 && total != p.size))
+            boolean complete=await(transfer);
+            // A few Android MTP implementations require a seekable file descriptor. Only fall
+            // back if the driver has delivered zero bytes. Never append a restarted object.
+            if(total==0 && p.size>0){
+                readBlocks(p,out);return;
+            }
+            if (!complete || total == 0 || (p.size > 0 && total != p.size))
                 throw new IOException("USB 传输不完整，请检查数据线并重新导入");
             p.size = total;
+        }
+    }
+
+    private void readBlocks(Photo p,OutputStream out)throws IOException{
+        byte[] data=new byte[1024*1024];
+        long offset=0;
+        while(offset<p.size){
+            checkOpen();
+            long pos=offset,ask=Math.min(data.length,p.size-pos);
+            long got=await(submit(()->{
+                if(pos==0)verify(p);
+                return p.size>0xffffffffL?mtp.getPartialObject64(p.id,pos,ask,data):
+                        mtp.getPartialObject(p.id,pos,ask,data);
+            }));
+            if(got<=0 || got>ask)throw new IOException("USB 未提供完整分块，大文件可改用读卡器");
+            checkOpen();out.write(data,0,(int)got);offset+=got;
         }
     }
 

@@ -15,8 +15,9 @@ final class FilterDialog {
     private final PhotoCatalog.Filter draft;
     private final Result result;
     private AlertDialog panel,chooser;
-    private TextView date,count;
-    private final TextView[] types=new TextView[3];
+    private TextView date,count,card;
+    private int[] slots;
+    private final TextView[] types=new TextView[4];
 
     FilterDialog(MainActivity a,PhotoCatalog catalog,PhotoCatalog.Filter current,Result result){
         this.a=a;this.catalog=catalog;this.draft=new PhotoCatalog.Filter(current);this.result=result;
@@ -26,12 +27,21 @@ final class FilterDialog {
         ScrollView scroll=new ScrollView(a);scroll.addView(page);
         a.add(page,a.text("文件格式",13,MUTED,true),10);
         LinearLayout formats=a.row();a.add(page,formats,8);
-        String[] labels={"全部","JPEG","RAF"};
+        String[] labels={"全部","JPEG","RAF","视频"};
         for(int i=0;i<labels.length;i++){
             int type=i;
             types[i]=a.action(labels[i],PALE,GREEN,v->{draft.type=type;refresh();});
-            a.pad(types[i],2,6);types[i].setTextSize(14);a.flex(formats,types[i],i==0?0:6);
+            a.pad(types[i],2,6);types[i].setTextSize(a.getResources().getConfiguration().fontScale>1.1f?11:13);types[i].setMinWidth(0);a.flex(formats,types[i],i==0?0:6);
         }
+        TreeSet<Integer> found=new TreeSet<>();
+        for(Photo p:catalog.all)if(p.slot>0)found.add(p.slot);
+        if(found.size()>1){
+            slots=new int[found.size()+1];int index=1;for(int s:found)slots[index++]=s;
+            a.add(page,a.text("存储卡",13,MUTED,true),14);
+            card=a.action("",PALE,GREEN,v->pickCard());a.add(page,card,6);
+        }
+        if(draft.minStars!=0 || draft.protectedOnly)
+            a.add(page,a.text("已应用机身精选，点重置可清除",13,GREEN,true),10);
         a.add(page,a.text("照片日期",13,MUTED,true),16);
         date=a.action("",PALE,GREEN,v->pickDate());a.add(page,date,8);
         CheckBox fresh=new CheckBox(a);
@@ -54,11 +64,19 @@ final class FilterDialog {
             types[i].setBackground(a.ripple(selected?DARK:PALE,12));
             types[i].setTextColor(selected?WHITE:GREEN);
         }
+        if(card!=null)card.setText(draft.slot==0?"全部存储卡":"卡 "+draft.slot);
         date.setText(draft.day==null?"全部日期":draft.day);
         int n=0;
         for(Photo p:catalog.all)if(catalog.ready.contains(p) && catalog.fits(p,draft))n++;
         String extra=catalog.failed.isEmpty()?"":" · "+catalog.failed.size()+" 张信息未读到";
         count.setText("符合条件 "+n+" 张"+extra+"\n筛选时保留已选照片。读卡器使用文件修改日期。");
+    }
+    private void pickCard(){
+        String[] names=new String[slots.length];names[0]="全部存储卡";
+        for(int i=1;i<slots.length;i++)names[i]="卡 "+slots[i];
+        chooser=new AlertDialog.Builder(a).setTitle("按存储卡筛选").setItems(names,(d,i)->{
+            draft.slot=slots[i];refresh();
+        }).setNegativeButton("返回",null).show();
     }
     private void pickDate(){
         Map<String,Integer> counts=catalog.dates(draft);

@@ -24,7 +24,7 @@ public class FeedbackSmoke {
     private static String preview(View root){
         for(TextView t:XtSmoke.texts(root)){
             String text=t.getText().toString();
-            if(text.startsWith("XTLink 1.4"))return text;
+            if(text.startsWith("XTLink 2.0"))return text;
         }
         return "";
     }

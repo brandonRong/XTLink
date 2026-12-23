@@ -84,7 +84,7 @@ final class PhotoPreview {
         if(stream==null)throw new IOException("无法读取预览文件");
         return new BufferedInputStream(stream,65536);
     }
-    private static Bitmap orient(Bitmap image,int rotation){
+    static Bitmap orient(Bitmap image,int rotation){
         Matrix m=new Matrix();
         switch(rotation){
             case ExifInterface.ORIENTATION_FLIP_HORIZONTAL:m.setScale(-1,1);break;
@@ -100,7 +100,7 @@ final class PhotoPreview {
         if(result!=image)image.recycle();
         return result;
     }
-    private static String settings(ExifInterface exif){
+    static String settings(ExifInterface exif){
         List<String> fields=new ArrayList<>();
         double focal=exif.getAttributeDouble(ExifInterface.TAG_FOCAL_LENGTH,0);
         double f=exif.getAttributeDouble(ExifInterface.TAG_F_NUMBER,0);

@@ -22,6 +22,9 @@ final class Gallery implements Transfer.Listener,RangeGrid.Listener {
     private final MainActivity.Session session;
     private final PhotoCatalog catalog;
     private final ThumbnailCache disk;
+    private final DirectoryCache directory;
+    private final Map<Photo,Bitmap> provisional=new HashMap<>();
+    private boolean firstTile;
     private final List<Photo> items;
     private final Set<Photo> selected=new LinkedHashSet<>(),noThumb=new HashSet<>();
     private final LruCache<Photo,Bitmap> cache=new LruCache<Photo,Bitmap>((int)Math.min(32*1024*1024,Runtime.getRuntime().maxMemory()/7)){
@@ -30,7 +33,7 @@ final class Gallery implements Transfer.Listener,RangeGrid.Listener {
     private final Tiles tiles=new Tiles();
     private LinearLayout page,menu,banners,bottom;
     private RangeGrid grid;
-    private TextView save,stat,subtitle,visible,clear,order,home,filterButton,fresh,columns,review,pending,reset;
+    private TextView toolkit,save,stat,subtitle,visible,clear,order,home,filterButton,fresh,columns,review,pending,reset;
     private ProgressBar progress;
     private AlertDialog dialog;
     private FilterDialog filters;
@@ -38,11 +41,12 @@ final class Gallery implements Transfer.Listener,RangeGrid.Listener {
     private boolean reading,disposed,requested,parked,reverse,chosenOnly,scanning,loading;
     private volatile boolean cancelScan;
     private int density,imported,parkedTop,parkedFirst;
-    private boolean loggedThumbnail,loggedCache;
+    private boolean loggedThumbnail,loggedCache,byTime;
     private Set<Photo> baseline;
     private boolean adding;
     private int rangeFirst,rangeLast;
     private Transfer task;
+    private List<Photo> toStudio;
     private final Runnable pump=()->{requested=false;loadNext();};
     private final Runnable heartbeat=new Runnable(){
         @Override public void run(){
@@ -59,6 +63,7 @@ final class Gallery implements Transfer.Listener,RangeGrid.Listener {
     Gallery(MainActivity a,MainActivity.Session s,PhotoCatalog catalog,ThumbnailCache disk){
         this.a=a;session=s;this.catalog=catalog;this.disk=disk;
         items=new ArrayList<>(catalog.all);
+        directory=new DirectoryCache(a,catalog);
         density=a.getSharedPreferences("gallery",Context.MODE_PRIVATE).getInt("columns",0);
     }
     private TextView button(String label,View.OnClickListener click){
@@ -75,6 +80,7 @@ final class Gallery implements Transfer.Listener,RangeGrid.Listener {
         home.setContentDescription("返回首页，保留连接一分钟");
         TextView title=a.text("相机胶卷",19,INK,true);title.setGravity(Gravity.CENTER);a.flex(header,title,0);
         title.setAccessibilityHeading(true);title.setSingleLine();title.setEllipsize(TextUtils.TruncateAt.END);
+        toolkit=button("工具",v->tools());toolkit.setBackground(a.ripple(PALE,13));header.addView(toolkit);
         TextView exit=button("断开",v->exit());exit.setTextColor(ALERT);exit.setMinWidth(a.dp(61));header.addView(exit);
         menu=a.col();a.add(page,menu,0);
         LinearLayout line=a.row();a.pad(line,12,0);a.add(menu,line,0);
@@ -139,7 +145,7 @@ final class Gallery implements Transfer.Listener,RangeGrid.Listener {
         review.setMinWidth(a.dp(64));actions.addView(review);
         save=a.action("",DARK,WHITE,v->{
             if(scanning){stopScan();return;}
-            if(session.transferring){task.stop=true;save.setText("正在完成当前照片…");return;}
+            if(session.transferring){task.stop=true;save.setText("正在完成当前文件…");return;}
             if(!loading)saveSelected();
         });
         save.setMinHeight(a.dp(52));save.setTextSize(16);a.flex(actions,save,0);
@@ -149,6 +155,7 @@ final class Gallery implements Transfer.Listener,RangeGrid.Listener {
         save.setTextColor(new android.content.res.ColorStateList(
                 new int[][]{{android.R.attr.state_enabled},{}},new int[]{WHITE,MUTED}));
         resize();footer();schedule();a.handler.postDelayed(heartbeat,5000);
+        if(session.camera.onCameraQueue() && !session.offeredQueue){session.offeredQueue=true;startField(false);}
     }
     void resize(){
         Configuration c=a.getResources().getConfiguration();
@@ -185,7 +192,7 @@ final class Gallery implements Transfer.Listener,RangeGrid.Listener {
         a.handler.removeCallbacks(heartbeat);a.handler.removeCallbacks(pump);
         if(dialog!=null)dialog.dismiss();
         if(filters!=null)filters.close();
-        cache.evictAll();
+        cache.evictAll();provisional.clear();
     }
     void back(){
         if(scanning){stopScan();return;}
@@ -276,11 +283,12 @@ final class Gallery implements Transfer.Listener,RangeGrid.Listener {
         items.clear();
         if(chosenOnly)items.addAll(selected);
         else for(Photo p:catalog.all)if(catalog.fits(p,filter))items.add(p);
+        if(byTime && !chosenOnly)items.sort((x,y)->Long.compare(y.time,x.time));
         if(reverse)Collections.reverse(items);
         resetPosition();footer();
     }
     private void controls(boolean enabled){
-        for(TextView v:new TextView[]{order,columns,filterButton,fresh,visible,clear,review,pending,reset}){
+        for(TextView v:new TextView[]{toolkit,order,columns,filterButton,fresh,visible,clear,review,pending,reset}){
             v.setEnabled(enabled);v.setAlpha(enabled?1f:.5f);
         }
         home.setEnabled(enabled);home.setAlpha(enabled?1:.5f);
@@ -289,7 +297,9 @@ final class Gallery implements Transfer.Listener,RangeGrid.Listener {
     private void footer(){
         if(busy())return;
         String scope=filter.active() || chosenOnly?"当前 "+items.size()+" 张":items.size()+" 张  ·  已存 "+catalog.saved.size()+" 张";
-        subtitle.setText(session.mode+"  ·  "+scope);
+        if(byTime && !chosenOnly)scope=items.size()+" 项  ·  "+(reverse?"旧片优先":"新片优先");
+        String slot=session.camera.slot()>0?"  卡 "+session.camera.slot():"";
+        subtitle.setText((session.camera.onCameraQueue()?"机身发送":session.mode)+slot+"  ·  "+scope);
         boolean any=!selected.isEmpty();
         clear.setEnabled(any);clear.setAlpha(any?1:.45f);
         fresh.setEnabled(!chosenOnly);fresh.setAlpha(chosenOnly?.45f:1);
@@ -302,12 +312,166 @@ final class Gallery implements Transfer.Listener,RangeGrid.Listener {
         review.setVisibility(any?View.VISIBLE:View.GONE);review.setText(chosenOnly?"返回":"已选");
         ((LinearLayout.LayoutParams)save.getLayoutParams()).leftMargin=any?a.dp(8):0;
         progress.setVisibility(View.GONE);save.setEnabled(any);
-        save.setText(any?"保存 "+selected.size()+" 张到相册":"选择照片后保存");
-        if(items.isEmpty())stat.setText(filter.active()?"没有符合条件的照片，点上方筛选条重置":"这个目录没有 JPEG 或 RAF 照片");
+        boolean movie=false;
+        for(Photo p:selected)if(Album.video(p.name)){movie=true;break;}
+        save.setText(any?"保存 "+selected.size()+(movie?" 项到相册":" 张到相册"):"选择照片后保存");
+        if(items.isEmpty())stat.setText(filter.active()?"没有符合条件的照片，点上方筛选条重置":"没有可见文件，可在工具中刷新或切换卡槽");
         else if(!catalog.failed.isEmpty())stat.setText("部分文件读取失败，可清除筛选后点对应位置重试");
+        else if(session.camera.onCameraQueue() && !any)stat.setText("机身发送模式，点「工具」接收队列");
         else if(!any && !noThumb.isEmpty())stat.setText("部分照片无缩略图，可按文件名选择");
         else if(any && filter.active() && !chosenOnly)stat.setText("保留跨筛选选图，点「已选」核对全部照片");
+        else if(movie)stat.setText("视频将保存到 Movies/XTLink，照片存入 Pictures/XTLink");
         else stat.setText(any?"保存至 Pictures/XTLink  ·  传输时请保持前台":"点按或横滑选图，长按查看大图");
+    }
+
+    void notice(String message){
+        dialog=new AlertDialog.Builder(a).setTitle("映渡").setMessage(message)
+                .setPositiveButton("知道了",null).show();
+    }
+    void fromHome(int choice){
+        if(choice==3){pickRating();return;}
+        if(choice==1 && (!(session.camera instanceof FujiWifi) || !((FujiWifi)session.camera).supportsLive())){
+            notice("当前连接未开放监视器。可在机身选择「无线通信」后尝试手动连接。");return;
+        }
+        startField(choice==1);
+    }
+    private void prepareStudio(){
+        List<Photo> jpeg=new ArrayList<>();
+        for(Photo p:selected)if(Album.jpeg(p.name))jpeg.add(p);
+        if(jpeg.isEmpty() || jpeg.size()>100){notice("请选择 1 到 100 张 JPEG 照片。视频和 RAF 可直接保存，无法在工坊加工。");return;}
+        String extra=jpeg.size()==selected.size()?"":"\n其余视频或 RAF 仍保留选中。";
+        dialog=new AlertDialog.Builder(a).setTitle("保存后进入工坊")
+                .setMessage("先将 "+jpeg.size()+" 张 JPEG 原文件保存到手机，再进工坊制作副本。"+extra+
+                        "\n\n在工坊停留超过一分钟，可能需要重新连接相机。")
+                .setPositiveButton("保存并打开",(d,i)->{toStudio=jpeg;saveFiles(jpeg);})
+                .setNegativeButton("取消",null).show();
+    }
+    private void tools(){
+        if(busy() || disposed)return;
+        Camera source=session.camera;
+        FujiWifi wifi=source instanceof FujiWifi?(FujiWifi)source:null;
+        List<String> labels=new ArrayList<>();List<Runnable> jobs=new ArrayList<>();
+        if(source.onCameraQueue()){
+            labels.add("接收机身发送队列");jobs.add(()->startField(false));
+        }else{
+            if(wifi!=null){
+                labels.add("无线监视器  ·  取景与遥控");
+                jobs.add(()->{
+                    if(wifi.supportsLive())startField(true);
+                    else notice("当前连接没有开放实时取景。请在相机上打开「无线通信」，使用手动 Wi-Fi 重连，并确认机身处于静态拍摄模式。");
+                });
+            }
+            labels.add("拍完自动传  ·  仅新 JPEG");jobs.add(()->startField(false));
+            labels.add("机身精选  ·  星级与保护");jobs.add(this::pickRating);
+            if(wifi!=null){
+                int slot=wifi.slot();
+                labels.add(wifi.switchable()?"切到卡 "+(3-slot)+"  ·  当前卡 "+slot:"机身选卡说明");
+                jobs.add(()->{
+                    if(wifi.switchable())reload(3-slot);
+                    else notice("此连接未提供可切换卡槽。在 X-T3 回放时长按回放键选择卡槽，再重新连接。也可以用 USB 在筛选里选卡。");
+                });
+            }
+        }
+        if(!selected.isEmpty()){labels.add("保存后进入照片工坊");jobs.add(this::prepareStudio);}
+        labels.add(byTime?"恢复相机顺序":"按拍摄时间从新到旧");jobs.add(()->{
+            Runnable apply=()->{byTime=!byTime;chosenOnly=false;reverse=false;rebuild();};
+            if(byTime)apply.run();else withMetadata(catalog.all,apply);
+        });
+        labels.add("刷新胶卷");jobs.add(()->reload(0));
+        labels.add("连接耗时");jobs.add(a::showTimings);
+        dialog=new AlertDialog.Builder(a).setTitle("胶卷工具").setItems(labels.toArray(new String[0]),
+                (d,i)->jobs.get(i).run()).setNegativeButton("关闭",null).show();
+    }
+    private String loseSelection(){
+        return selected.isEmpty()?"":"\n\n将清空当前 "+selected.size()+" 项未保存的选图。";
+    }
+    private void startField(boolean remote){
+        boolean queue=session.camera.onCameraQueue();
+        String title=remote?"无线监视器":queue?"接收机身队列":"拍完自动传";
+        String msg=remote?"实验功能。相机设为单张静态拍摄、AF-S，确保镜头盖已取下。点画面请求对焦，只有按下「拍照」才发送快门指令。可调参数取决于机身模式和拨盘，调整会影响后续拍摄。":
+                queue?"将接收机身明确发送的 JPEG。只读取当前发送项，不会改成整卡导入。请保持应用在前台。":
+                "从现在开始，只接收当前来源中新出现的 JPEG。保持映渡在前台，约每 4 秒检查一次。已存文件将跳过，切到后台时停止。\n\n部分 X-T3 无线浏览模式会锁定机身快门，可改用无线监视器里的「拍后导入」。";
+        dialog=new AlertDialog.Builder(a).setTitle(title).setMessage(msg+loseSelection())
+                .setPositiveButton(remote?"开始取景":"开始接收",(d,i)->a.field(session,remote))
+                .setNegativeButton("取消",null).show();
+    }
+    private void reload(int slot){
+        if(disposed || busy())return;
+        Runnable go=()->{
+            if(disposed || busy())return;
+            loading=true;controls(false);save.setEnabled(false);
+            stat.setText(slot==0?"正在更新胶卷…":"正在切换回放卡槽…");
+            a.diag.mark(slot==0?REFRESH:SLOT);
+            session.worker.execute(()->{
+                try{
+                    List<Photo> current=slot==0?session.camera.refresh():((FujiWifi)session.camera).switchSlot(slot);
+                    session.showGallery(current,slot!=0 && current.isEmpty()?"该卡槽没有可见文件，请检查存储卡或切回另一张卡。":"");
+                }catch(IOException | RuntimeException failure){session.fail(slot==0?CATALOG_FAIL:SLOT_FAIL,failure);}
+            });
+        };
+        if(slot==0 && selected.isEmpty()){go.run();return;}
+        dialog=new AlertDialog.Builder(a).setTitle(slot==0?"刷新胶卷":"切换到卡 "+slot)
+                .setMessage((slot==0?"重新读取当前来源。":"切换相机的回放卡槽，不改变拍摄写入设置。")+loseSelection())
+                .setPositiveButton("继续",(d,i)->go.run()).setNegativeButton("取消",null).show();
+    }
+    private void pickRating(){
+        String[] labels={"★ 及以上","★★ 及以上","★★★ 及以上","★★★★ 及以上","★★★★★","只看机身保护的文件"};
+        dialog=new AlertDialog.Builder(a).setTitle("机身精选").setItems(labels,(d,i)->{
+            if(i==5){
+                withMetadata(catalog.all,()->applyRating(0));return;
+            }
+            dialog=new AlertDialog.Builder(a).setTitle("读取 "+(i+1)+" 星及以上")
+                    .setMessage("从当前卡的 JPEG 和 RAF 文件头读取评分，每项最多 160 KB，照片多时可能较慢。无评分或无法读取的文件不计入结果。不会写入相机。")
+                    .setPositiveButton("读取评分",(p,j)->withMetadata(catalog.all,()->readRatings(i+1)))
+                    .setNegativeButton("取消",null).show();
+        }).setNegativeButton("返回",null).show();
+    }
+    private void readRatings(int threshold){
+        if(busy() || disposed)return;
+        scanning=true;cancelScan=false;controls(false);
+        save.setEnabled(true);save.setText("取消读取");progress.setVisibility(View.VISIBLE);
+        progress.setProgress(0);stat.setText("正在读取机身评分…");a.diag.mark(RATING);
+        session.worker.execute(()->{
+            int done=0,total=catalog.all.size();boolean reported=false;
+            long last=0;
+            for(Photo p:catalog.all){
+                if(session.stopped || cancelScan)break;
+                int n=++done;long now=SystemClock.elapsedRealtime();
+                if(now-last>=120){last=now;session.ui(()->progress("机身评分   "+n+" / "+total,1000*n/total));}
+                if(!ready(p) || p.checkedStars || !Album.image(p.name))continue;
+                try{
+                    p.stars=FujiRating.read(session.camera.header(p,FujiRating.MAX_PREFIX));
+                    p.checkedStars=true;
+                }catch(SocketException | EOFException e){session.fail(RATING_FAIL,e);return;}
+                catch(IOException | RuntimeException e){
+                    if(!reported){a.diag.problem(RATING_FAIL,e);reported=true;}
+                    if(e instanceof FujiWifi.Refused && ((FujiWifi.Refused)e).unsupported())break;
+                }
+            }
+            session.ui(()->{
+                if(disposed)return;
+                scanning=false;controls(true);footer();repaint();schedule();
+                if(!cancelScan)applyRating(threshold);
+                else stat.setText("已停止，已读取的评分保留到断开");
+            });
+        });
+    }
+    private void applyRating(int stars){
+        int known=0,unknown=0,matches=0;
+        PhotoCatalog.Filter next=new PhotoCatalog.Filter();
+        next.minStars=stars;next.protectedOnly=stars==0;
+        for(Photo p:catalog.all)if(ready(p)){
+            if(Album.image(p.name)){if(p.stars>=0)known++;else unknown++;}
+            if(catalog.fits(p,next))matches++;
+        }
+        if(matches==0){
+            notice(stars==0?"没有读到机身保护标记。读卡器或部分无线模式可能不提供此信息。":
+                    known==0?"此来源没有可读取的星级。可尝试用读卡器读取机内原始 JPEG。":
+                    "已读到 "+known+" 项评分，没有达到所选星级的照片。另有 "+unknown+" 项评分未知。");
+            return;
+        }
+        filter=next;chosenOnly=false;rebuild();
+        stat.setText("机身精选 "+matches+" 项"+(stars>0 && unknown>0?"  ·  另有 "+unknown+" 项评分未知":""));
     }
 
     private enum Action{FILTER,NEW,RESUME}
@@ -399,7 +563,10 @@ final class Gallery implements Transfer.Listener,RangeGrid.Listener {
         PhotoPreview.Zoom view=new PhotoPreview.Zoom(a);
         int height=Math.min(360,Math.max(112,a.getResources().getConfiguration().screenHeightDp/2-38));
         box.addView(view,-1,a.dp(height));view.show(bmp);
-        String source=bmp==null?"相机没有提供缩略图":"缩略图";
+        String source=Album.video(p.name)?"视频原文件  ·  保存到 Movies/XTLink":bmp==null?"相机没有提供缩略图":"缩略图";
+        if(p.slot!=0)source+="  ·  卡 "+p.slot;
+        if(p.stars>0)source+="  ·  "+p.stars+"★";
+        if(p.protectedFile)source+="  ·  已保护";
         if(p.width>0 && p.height>0)source+="  ·  目录 "+p.width+" × "+p.height;
         TextView description=a.text(source,13,MUTED,false);a.add(box,description,9);
         if(!detail.isEmpty())a.add(box,a.text(detail,13,MUTED,false),5);
@@ -407,8 +574,9 @@ final class Gallery implements Transfer.Listener,RangeGrid.Listener {
         if(local==null)b.setPositiveButton(selected.contains(p)?"取消选择":"选中",(d,i)->{
             if(!selected.remove(p))selected.add(p);selectionChanged();
         });
-        boolean jpeg=!Album.raw(p.name);
+        boolean jpeg=Album.jpeg(p.name);
         if(jpeg)b.setNeutralButton("看大图",null);
+        if(jpeg && local!=null)b.setPositiveButton("照片工坊",(d,i)->a.studio(new ArrayList<>(Collections.singletonList(local))));
         AlertDialog popup=b.show();dialog=popup;
         popup.setOnDismissListener(d->{view.show(null);if(dialog==popup)dialog=null;});
         if(jpeg)popup.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{
@@ -472,12 +640,14 @@ final class Gallery implements Transfer.Listener,RangeGrid.Listener {
             if(catalog.failed.contains(p) || noThumb.contains(p) || cache.get(p)!=null)continue;
             Cell cell=(Cell)grid.getChildAt(i-grid.getFirstVisiblePosition());
             // Do not re-fetch a visible image just evicted by the memory budget of a dense grid.
-            if(cell!=null && cell.bound==p && cell.shown!=null)continue;
-            reading=true;session.worker.execute(()->readTile(p));return;
+            if(cell!=null && cell.bound==p && cell.shown!=null && ready(p))continue;
+            int shown=grid.getChildCount();
+            reading=true;session.worker.execute(()->readTile(p,shown));return;
         }
     }
-    private void readTile(Photo p){
+    private void readTile(Photo p,int shown){
         Bitmap bitmap=null;
+        Map<Photo,Bitmap> warm=null;
         try{
             if(catalog.inspect(p)){
                 bitmap=disk.load(p.key);
@@ -487,6 +657,10 @@ final class Gallery implements Transfer.Listener,RangeGrid.Listener {
                 }else if(!loggedCache){
                     a.diag.mark(CACHE_HIT);loggedCache=true;
                 }
+                if(bitmap!=null && session.camera instanceof FujiWifi && !session.camera.onCameraQueue()){
+                    try{warm=directory.update(p,disk,shown);}
+                    catch(IOException | RuntimeException failure){a.diag.problem(INDEX_FAIL,failure);}
+                }
             }
         }catch(SocketException | EOFException ex){session.fail(THUMB_FAIL,ex);return;}
         catch(IOException | RuntimeException ex){
@@ -494,8 +668,15 @@ final class Gallery implements Transfer.Listener,RangeGrid.Listener {
             if(!ready(p))catalog.failed.add(p);
         }
         final Bitmap result=bitmap;
+        Map<Photo,Bitmap> hints=warm;
         session.ui(()->{
+            if(disposed)return;
             reading=false;
+            provisional.remove(p);
+            if(hints!=null && !hints.isEmpty()){
+                a.diag.mark(INDEX_HIT);provisional.putAll(hints);
+            }
+            if(result!=null && !firstTile){a.diag.mark(FIRST_TILE);firstTile=true;}
             if(catalog.unsupported.contains(p)){
                 if(grid.dragging())grid.endDrag(true);
                 items.remove(p);tiles.notifyDataSetChanged();
@@ -504,7 +685,7 @@ final class Gallery implements Transfer.Listener,RangeGrid.Listener {
                 else noThumb.add(p);
                 if(catalog.saved.containsKey(p))catalog.pending.remove(p.key);
             }
-            repaint(catalog.uncertain(p)?null:p);
+            repaint(hints!=null || catalog.uncertain(p)?null:p);
             if(catalog.failed.contains(p) || noThumb.contains(p) ||
                     catalog.saved.containsKey(p) || catalog.unsupported.contains(p))footer();
             schedule();
@@ -515,6 +696,7 @@ final class Gallery implements Transfer.Listener,RangeGrid.Listener {
         final TextView check,caption;
         Photo bound;
         Bitmap shown;
+        boolean verifying;
         private final Path rounded=new Path();
         final android.graphics.drawable.GradientDrawable selection=a.shape(0,10);
         Cell(){
@@ -548,18 +730,25 @@ final class Gallery implements Transfer.Listener,RangeGrid.Listener {
         }
         void bind(Photo p){
             Bitmap bitmap=cache.get(p);
-            if(bound!=p || bitmap!=null){
+            if(bitmap==null && !ready(p))bitmap=provisional.get(p);
+            if(bound!=p || bitmap!=null || verifying){
                 bound=p;shown=bitmap;image.setImageBitmap(shown);
             }
+            verifying=!ready(p) && provisional.containsKey(p);
+            image.setAlpha(verifying?.53f:1f);
             boolean chosen=selected.contains(p),done=catalog.saved.containsKey(p),resume=catalog.matched(p);
             boolean small=grid.getNumColumns()>=5;
             setForeground(chosen?selection:null);
             String name=catalog.failed.contains(p)?"点按重试":p.name.isEmpty()?"读取中…":p.name;
+            if(verifying)name="缓存 · 核对中";
             String shortName=name;
             if((small || a.getResources().getConfiguration().fontScale>1.15f) && ready(p)){
                 int dot=name.lastIndexOf('.');
-                if(dot>0)shortName=name.substring(Math.max(0,dot-4),dot)+(Album.raw(name)?" R":"");
+                if(dot>0)shortName=name.substring(Math.max(0,dot-4),dot)+(Album.raw(name)?" R":Album.video(name)?" ▶":"");
             }
+            if(p.stars>0)shortName=p.stars+"★ "+shortName;
+            else if(p.protectedFile)shortName="◇ "+shortName;
+            if(Album.video(name) && !small)shortName="▶ "+shortName;
             caption.setText(shortName);caption.setTextSize(small?10:11);
             caption.setPadding(a.dp(3),a.dp(small?5:15),a.dp(3),a.dp(small?2:6));
             check.setText(done?(small?"存":"已存"):chosen?"✓":resume?"续":"");
@@ -590,9 +779,9 @@ final class Gallery implements Transfer.Listener,RangeGrid.Listener {
     }
     private void saveFiles(List<Photo> list){
         session.transferring=true;controls(false);
-        save.setEnabled(true);save.setText("完成当前照片后停止");
+        save.setEnabled(true);save.setText("完成当前文件后停止");
         progress.setVisibility(View.VISIBLE);progress.setProgress(0);
-        stat.setText("准备传输 "+list.size()+" 张照片…");
+        stat.setText("准备传输 "+list.size()+" 项…");
         a.diag.mark(SAVE);
         task=new Transfer(a,session,catalog,list,this);
         task.start();
@@ -608,6 +797,12 @@ final class Gallery implements Transfer.Listener,RangeGrid.Listener {
         catalog.pending.clear();catalog.pending.addAll(remaining);
         if(chosenOnly || filter.fresh)rebuild();else{footer();repaint();schedule();}
         String report=finished.report();stat.setText(report);
+        ArrayList<Uri> edit=new ArrayList<>();
+        if(toStudio!=null){
+            for(Photo p:toStudio)if(catalog.saved.containsKey(p))edit.add(catalog.saved.get(p));
+            toStudio=null;
+        }
+        boolean launch=!edit.isEmpty() && !finished.stop && finished.error==null && a.visible();
         StringBuilder notes=new StringBuilder();
         if(finished.error!=null)notes.append("\n").append(finished.error).append("\n未完成的照片仍保持选中。");
         if(finished.smaller)notes.append("\n收到的 JPEG 小于目录标注尺寸。要全尺寸照片，请在机身关闭「调手机图尺寸」。");
@@ -615,7 +810,11 @@ final class Gallery implements Transfer.Listener,RangeGrid.Listener {
         if(notes.length()>0){
             if(dialog!=null)dialog.dismiss();
             dialog=new AlertDialog.Builder(a).setTitle(finished.error!=null?"传输暂停":"传输提示")
-                    .setMessage(report+notes).setPositiveButton("知道了",null).show();
-        }else a.toast(report+"  ·  Pictures/XTLink");
+                    .setMessage(report+notes).setPositiveButton(launch?"进入工坊":"知道了",(d,i)->{
+                        if(launch && !disposed)a.studio(edit);
+                    }).show();
+        }else if(launch){
+            a.studio(edit);
+        }else a.toast(report+"  ·  "+finished.destination());
     }
 }

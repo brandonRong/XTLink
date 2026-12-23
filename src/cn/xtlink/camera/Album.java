@@ -10,9 +10,17 @@ import java.util.Locale;
 final class Album {
     interface Progress { void bytes(long count) throws IOException; }
     static boolean raw(String name){return name.toLowerCase(Locale.ROOT).endsWith(".raf");}
-    static boolean image(String name){
+    static boolean video(String name){
         String lower=name.toLowerCase(Locale.ROOT);
-        return lower.endsWith(".jpg") || lower.endsWith(".jpeg") || raw(name);
+        return lower.endsWith(".mov") || lower.endsWith(".mp4");
+    }
+    static boolean jpeg(String name){
+        String lower=name.toLowerCase(Locale.ROOT);
+        return lower.endsWith(".jpg") || lower.endsWith(".jpeg");
+    }
+    static boolean supported(String name){return image(name) || video(name);}
+    static boolean image(String name){
+        return jpeg(name) || raw(name);
     }
     static final class Receipt {
         final Uri uri;
@@ -21,6 +29,12 @@ final class Album {
         Receipt(Uri uri,long size,boolean recorded){this.uri=uri;this.size=size;this.recorded=recorded;}
     }
     static long write(OutputStream file,Camera camera,Photo p,File original,Progress progress)throws IOException{
+        if(video(p.name)){
+            try(CheckedMovie sink=new CheckedMovie(new BufferedOutputStream(file,262144),progress::bytes)){
+                camera.download(p,sink);sink.finish(p.size);
+                p.size=sink.bytes();return p.size;
+            }
+        }
         try(CheckedPhoto sink=new CheckedPhoto(new BufferedOutputStream(file,131072),progress::bytes)){
             if(original==null)camera.download(p,sink);
             else try(InputStream in=new FileInputStream(original)){
@@ -34,14 +48,19 @@ final class Album {
         }
     }
     static Receipt save(ContentResolver resolver,Camera camera,Photo p,File original,ImportStore history,Progress progress) throws IOException {
-        if (!image(p.name)) throw new IOException("请选择 JPEG 或 RAF 照片");
+        if (!supported(p.name)) throw new IOException("支持 JPEG、RAF、MOV 和 MP4");
+        boolean movie=video(p.name);
         ContentValues values=new ContentValues();
         values.put(MediaStore.Images.Media.DISPLAY_NAME,p.name.replaceAll("[^a-zA-Z0-9_.-]","_"));
-        values.put(MediaStore.Images.Media.MIME_TYPE,raw(p.name)?"image/x-fuji-raf":"image/jpeg");
-        values.put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/XTLink");
+        values.put(MediaStore.Images.Media.MIME_TYPE,movie?
+                (p.name.toLowerCase(Locale.ROOT).endsWith(".mov")?"video/quicktime":"video/mp4"):
+                raw(p.name)?"image/x-fuji-raf":"image/jpeg");
+        values.put(MediaStore.Images.Media.RELATIVE_PATH,movie?"Movies/XTLink":"Pictures/XTLink");
         if(p.time>0)values.put(MediaStore.Images.Media.DATE_TAKEN,p.time);
         values.put(MediaStore.Images.Media.IS_PENDING,1);
-        Uri uri=resolver.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),values);
+        String volume=MediaStore.VOLUME_EXTERNAL_PRIMARY;
+        Uri uri=resolver.insert(movie?MediaStore.Video.Media.getContentUri(volume):
+                MediaStore.Images.Media.getContentUri(volume),values);
         if(uri==null)throw new IOException("无法在系统相册中创建文件");
         boolean visible=false;
         try {

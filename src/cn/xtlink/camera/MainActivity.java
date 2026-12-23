@@ -17,7 +17,8 @@ import static cn.xtlink.camera.Diagnostics.Event.*;
 
 public final class MainActivity extends Ui {
     static final String USB_ACTION="cn.xtlink.camera.USB_PERMISSION";
-    static final int FOLDER=12, FEEDBACK=13;
+    static final int FOLDER=12, FEEDBACK=13, STUDIO=14;
+    private int nextTool;
     Diagnostics diag;
     final Handler handler=new Handler(Looper.getMainLooper());
     private UsbManager usb;
@@ -31,6 +32,7 @@ public final class MainActivity extends Ui {
     private long waitUntil;
     private Session active;
     private Gallery gallery;
+    private RemotePanel field;
     private PairingStore pairs;
     private AutoLink automatic;
     private boolean onOpen,choosingFolder;
@@ -53,7 +55,7 @@ public final class MainActivity extends Ui {
         volatile Camera camera;
         volatile Socket connection;
         volatile boolean stopped;
-        boolean transferring;
+        boolean transferring,offeredQueue;
         Session(String mode){this.mode=mode;}
         void ui(Runnable action){handler.post(()->{if(active==this && !stopped)action.run();});}
         void close(){
@@ -65,6 +67,20 @@ public final class MainActivity extends Ui {
             else if(connection!=null)try{connection.close();}catch(IOException ignored){}
         }
         void fail(Diagnostics.Event event,Exception e){ui(()->{diag.problem(event,e);end(message(e),true);});}
+        void showGallery(List<Photo> files,String notice){
+            preview.discard(null);
+            PhotoCatalog catalog=new PhotoCatalog(camera,sourceKey,files,app.imports);
+            ui(()->{
+                if(field!=null){field.dispose();field=null;}
+                if(gallery!=null)gallery.dismiss();
+                diag.mark(ALBUM);
+                gallery=new Gallery(MainActivity.this,this,catalog,app.thumbs);
+                gallery.show();
+                int requested=nextTool;nextTool=0;
+                if(!notice.isEmpty())gallery.notice(notice);
+                else if(!camera.onCameraQueue() && requested!=0)gallery.fromHome(requested);
+            });
+        }
         void run(Camera source, Network network, boolean xapp){
             worker.execute(()->{
                 try{
@@ -93,17 +109,9 @@ public final class MainActivity extends Ui {
                     diag.mark(LIST);
                     ui(()->note("正在读取相册目录…",false));
                     List<Photo> files=camera.list();
-                    if(files.isEmpty()){
-                        diag.mark(EMPTY);
-                        throw new IOException("当前卡中没有可读取的照片，请检查相机回放卡槽。");
-                    }
+                    if(files.isEmpty())diag.mark(EMPTY);
                     if(sourceKey==null)sourceKey=camera.source();
-                    PhotoCatalog catalog=new PhotoCatalog(camera,sourceKey,files,app.imports);
-                    ui(()->{
-                        diag.mark(ALBUM);
-                        gallery=new Gallery(MainActivity.this,this,catalog,app.thumbs);
-                        gallery.show();
-                    });
+                    showGallery(files,"");
                 }catch(Exception e){fail(CAMERA_FAIL,e);}
             });
         }
@@ -137,7 +145,17 @@ public final class MainActivity extends Ui {
                     && pairs.paired() && pairs.automatic())startBluetooth(false,true);
         }
     }
-    @Override protected void onPause(){foreground=false;super.onPause();}
+    @Override protected void onPause(){
+        foreground=false;
+        if(field!=null)field.background();
+        super.onPause();
+    }
+    void field(Session session,boolean remote){
+        if(session!=active || session.stopped || field!=null || !foreground)return;
+        if(gallery!=null){gallery.dismiss();gallery=null;}
+        field=new RemotePanel(this,session,remote);
+        field.show();
+    }
     @Override protected void onStop(){
         super.onStop();
         // Returning from the system connection dialog is part of the same attempt.
@@ -158,6 +176,7 @@ public final class MainActivity extends Ui {
     };
     @Override protected void onDestroy(){
         seeking=false;
+        if(field!=null)field.dispose();
         if(gallery!=null)gallery.dismiss();
         if(active!=null)active.close();
         active=null;
@@ -168,6 +187,7 @@ public final class MainActivity extends Ui {
         super.onDestroy();
     }
     @Override public void onBackPressed(){
+        if(field!=null){field.finish();return;}
         if(parked){moveTaskToBack(true);return;}
         if(gallery!=null){gallery.back();return;}
         if(active!=null || seeking || automatic!=null){end("已取消连接",false);return;}
@@ -175,6 +195,7 @@ public final class MainActivity extends Ui {
     }
     @Override public void onConfigurationChanged(android.content.res.Configuration c){
         super.onConfigurationChanged(c);
+        if(field!=null)field.resize();
         if(gallery!=null)gallery.resize();
     }
     void keepScreen(boolean keep){
@@ -207,9 +228,11 @@ public final class MainActivity extends Ui {
         keepScreen(true);gallery.reattach();
     }
     void end(String text,boolean error){
+        nextTool=0;
         parked=false;handler.removeCallbacks(parkTick);
         if(!error)diag.mark(gallery==null?CANCEL:DISCONNECT);
         seeking=false;handler.removeCallbacks(findWifi);handler.removeCallbacks(expire);
+        if(field!=null){field.dispose();field=null;}
         if(gallery!=null)gallery.dismiss();
         gallery=null;
         Session s=active;active=null;
@@ -275,7 +298,14 @@ public final class MainActivity extends Ui {
             add(page,tipText,14);
             return;
         }
-        TextView section=text("更多连接方式",16,INK,true);section.setAccessibilityHeading(true);add(page,section,20);
+        LinearLayout fast=row();add(page,fast,12);
+        TextView studio=action("照片工坊",WHITE,GREEN,v->{if(idle())studio(null);});
+        TextView capture=action("拍摄与同步",PALE,GREEN,v->{if(idle())shooting();});
+        if(getResources().getConfiguration().screenWidthDp>=360 && getResources().getConfiguration().fontScale<=1.1f){
+            leading(studio,Glyph.Mark.STUDIO,19,6);leading(capture,Glyph.Mark.CAMERA,19,6);
+        }else {pad(studio,3,6);pad(capture,3,6);studio.setTextSize(14);capture.setTextSize(14);}
+        flex(fast,studio,0);flex(fast,capture,9);
+        TextView section=text("更多连接方式",16,INK,true);section.setAccessibilityHeading(true);add(page,section,17);
         LinearLayout routes=col();routes.setBackground(shape(WHITE,20));routes.setClipToOutline(true);add(page,routes,10);
         route(routes,Glyph.Mark.CAMERA,"手动连接 X-T3","回放时开启「无线通信」",()->connectWifi(false));
         if(paired)route(routes,Glyph.Mark.SETTINGS,"配对管理","自动连接、配对与 Wi-Fi",this::managePair);
@@ -293,6 +323,24 @@ public final class MainActivity extends Ui {
             });
         });
     }
+    private void shooting(){
+        new AlertDialog.Builder(this).setTitle("连接后打开")
+                .setItems(new String[]{"无线监视器  ·  对焦与拍照","拍完自动传  ·  新 JPEG","机身精选  ·  星级与保护"},(d,i)->{
+                    if(!idle())return;
+                    nextTool=i+1;
+                    if(pairs.paired())startBluetooth(false,false);
+                    else connectWifi(false);
+                }).setNegativeButton("取消",null)
+                .setNeutralButton("说明",(d,i)->new AlertDialog.Builder(this).setTitle("拍摄与同步")
+                        .setMessage("已配对时使用蓝牙连接。未配对时，请在机身开启无线通信，并加入相机 Wi-Fi。相机打开后也可从胶卷右上角的「工具」进入。")
+                        .setPositiveButton("知道了",null).show()).show();
+    }
+    boolean visible(){return foreground && !isFinishing() && !isDestroyed();}
+    void studio(java.util.ArrayList<Uri> photos){
+        Intent start=new Intent(this,StudioActivity.class);
+        if(photos!=null)start.putParcelableArrayListExtra(StudioActivity.PHOTOS,photos);
+        startActivityForResult(start,STUDIO);
+    }
     private void manageImports(){
         TextView current=connectButton;
         app.maintenance.execute(()->{
@@ -301,10 +349,10 @@ public final class MainActivity extends Ui {
                 if(isFinishing() || isDestroyed() || current!=connectButton || !idle())return;
                 String[] entries={String.format(java.util.Locale.CHINA,"清理缩略图    %.1f MB",bytes/1048576d),
                         "清空待续传列表    "+(pending<0?"读取失败":pending+" 张"),
-                        "清除已保存标记    "+(count<0?"读取失败":count+" 张")};
+                        "清除已保存标记    "+(count<0?"读取失败":count+" 张"),"最近连接耗时"};
                 TextView title=text("传图管理",19,INK,true);pad(title,22,16);
                 new AlertDialog.Builder(this).setCustomTitle(title)
-                        .setItems(entries,(dialog,i)->confirmClear(i,entries[i]))
+                        .setItems(entries,(dialog,i)->{if(i==3)showTimings();else confirmClear(i,entries[i]);})
                         .setNeutralButton("记录说明",(d,i)->new AlertDialog.Builder(this).setTitle("本机传图记录")
                                 .setMessage("缩略图仅缓存在此手机，最多约 64 MB，可随时清理。大图预览临时保留最近一张，保存或断开后清理。\n\n"+
                                         "映渡 1.4 起用来源和照片信息的摘要记录已导入文件及未完成的任务。只核对本应用保存的相册文件。换卡或换连接方式后，请核对选图。\n\n"+
@@ -314,14 +362,17 @@ public final class MainActivity extends Ui {
             });
         });
     }
+    void showTimings(){
+        new AlertDialog.Builder(this).setTitle("连接耗时").setMessage(diag.timings()).setPositiveButton("关闭",null).show();
+    }
     private void confirmClear(int option,String title){
-        String reason=option==0?"下次浏览时需要重新读取缩略图。":option==1?"下次连接时，需要重新选择未完成的照片。":
+        String reason=option==0?"将同时清理目录缓存。下次浏览时需要重新读取缩略图。":option==1?"下次连接时，需要重新选择未完成的照片。":
                 "下次使用「选未存」时，之前的照片也可能被选中。";
         new AlertDialog.Builder(this).setTitle(title).setMessage(reason+"\n已存入手机和相机的照片都会保留。")
                 .setPositiveButton("确认清理",(d,i)->{
                     if(!idle())return;
                     app.maintenance.execute(()->{
-                        boolean ok=option==0?app.thumbs.clear():app.imports.clear(option==2);
+                        boolean ok=option==0?(app.thumbs.clear() & DirectoryCache.clear(app)):app.imports.clear(option==2);
                         handler.post(()->{
                             if(isFinishing() || isDestroyed())return;
                             if(active==null && automatic==null && !seeking)home();
@@ -412,7 +463,12 @@ public final class MainActivity extends Ui {
             "快速返回  胶卷左上角的「首页」保留连接一分钟。「断开」立即结束连接。中断后通过同一方式重连，点「续传」核对待传照片。未传完的单张会从头开始。缺少日期或无法区分的文件请手动选择。\n\n"+
             "照片尺寸  要全尺寸 JPEG，请在相机的连接设定中关闭「调手机图尺寸」。无线模式以机身提供的文件为准，RAF 建议用读卡器。\n\n"+
             "USB 直连需支持 OTG 的手机和数据线。先在「连接设定 → 连接模式」选择 USB 读卡器，再关机、接线并开机。如安卓把相机显示为磁盘，请用「读卡器导入」。\n\n"+
-            "传输时保持应用在前台。遇到问题，回首页点「日志反馈」。映渡 1.4 只在本机记录最近的运行步骤，在你确认前不会向 GitHub 发送日志。")
+            "视频与双卡  视频保存到 Movies/XTLink，超过 4 GB 推荐读卡器。USB 可在筛选中选择存储区。无线连接点「工具」切换回放卡，机身未开放时请长按相机回放键选卡后重连。\n\n"+
+            "机身精选  在胶卷的「工具」里读取星级或查看已保护文件，星级读取会传输文件头。连接时如果相机明确进入发送模式，映渡会询问是否接收队列。\n\n"+
+            "拍摄与同步  这些功能仍需真机验证。自动传只在当前前台会话接收新增 JPEG。若相机在相册模式锁住快门，可在监视器勾选拍后导入。使用 AF-S 单张拍摄，焦点方框表示请求位置。机身是否合焦、参数是否生效和快门结果都以实际拍摄为准。\n\n"+
+            "照片工坊  从手机多选 JPEG，或在工具中保存后进入。预览按住看原图，最多批量处理 100 张。副本另存至 Pictures/XTLink/Studio，不会替换原文件。需要保留署名时可在工坊填写。\n\n"+
+            "连接耗时  胶卷点工具，首页点传图管理。若连接过慢，可查看本次各阶段耗时。\n\n"+
+            "传输时保持应用在前台。遇到问题，回首页点「日志反馈」。映渡 2.0 只在本机记录最近的运行步骤，在你确认前不会向 GitHub 发送日志。")
             .setNeutralButton("照片来源",(d,i)->photoCredit())
             .setPositiveButton("知道了",null).show();
     }
@@ -501,7 +557,7 @@ public final class MainActivity extends Ui {
     }
     @Override protected void onActivityResult(int code,int result,Intent data){
         super.onActivityResult(code,result,data);
-        if(code==FEEDBACK){onOpen=false;return;}
+        if(code==FEEDBACK || code==STUDIO){onOpen=false;return;}
         if(code==FOLDER)choosingFolder=false;
         if(code==FOLDER && result==RESULT_OK && data!=null && data.getData()!=null && active==null){
             diag.begin(CARD);
