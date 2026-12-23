@@ -1,16 +1,16 @@
 # 映渡 · XT Link
 
-用 Android 手机连接富士 X-T3，浏览、挑选和导入照片与视频。映渡 2.0 把快速传图、照片工坊、前台同步和无线监视器放进一个应用。无需注册或激活，照片和调色都在本机处理。
+用 Android 手机连接富士 X-T3，浏览、挑选和导入照片与视频。映渡支持快速传图、照片工坊、前台同步和无线监视器。连接相机、传图和修图无需注册或激活，照片在本机处理。
 
-**[直接下载映渡 2.0 APK](https://github.com/brandonRong/XTLink/releases/download/v2.0/XTLink-2.0.apk)** · [发布说明](https://github.com/brandonRong/XTLink/releases/tag/v2.0) · [SHA-256 校验文件](https://github.com/brandonRong/XTLink/releases/download/v2.0/SHA256SUMS.txt)
+**[直接下载映渡 2.1 APK](https://github.com/brandonRong/XTLink/releases/download/v2.1/XTLink-2.1.apk)** · [发布说明](https://github.com/brandonRong/XTLink/releases/tag/v2.1) · [SHA-256 校验文件](https://github.com/brandonRong/XTLink/releases/download/v2.1/SHA256SUMS.txt)
 
-Android 10 及以上可安装。需要逐项记录试机结果时，可从[离线试机指南](docs/XTLink-2.0-guide.html)的文件页下载 HTML，再用浏览器打开。试机记录保留在本机。
+Android 10 及以上可安装。2.1 新增 GitCode 日志反馈，原有的相机功能可继续使用 [2.0 离线试机指南](docs/XTLink-2.0-guide.html)。从文件页下载 HTML 后用浏览器打开，试机记录保留在本机。
 
-[查看全部日志反馈](https://github.com/brandonRong/XTLink/issues?q=is%3Aissue%20in%3Atitle%20XTLog) · [待处理反馈](https://github.com/brandonRong/XTLink/issues?q=is%3Aissue%20is%3Aopen%20in%3Atitle%20XTLog) · [新建问题](https://github.com/brandonRong/XTLink/issues/new)
+[GitCode 项目](https://gitcode.com/brandonRong/XTLink) · [GitHub 项目](https://github.com/brandonRong/XTLink) · **[GitCode 问题反馈](https://gitcode.com/brandonRong/XTLink/issues)** · [GitHub 日志反馈](https://github.com/brandonRong/XTLink/issues?q=is%3Aissue%20in%3Atitle%20XTLog)
 
 <img src="docs/home.png" alt="映渡的连接首页" width="245"> <img src="docs/studio.png" alt="照片工坊，胶片相框与 EXIF 水印" width="245"> <img src="docs/monitor.png" alt="无线监视器，模拟画面与遥控参数" width="245">
 
-*2.0 试机版支持 Android 10 及以上。图为 Android 15 测试环境渲染，取景画面、拍摄参数、文件名和日期均为模拟数据。尚未与实体 X-T3 和一加 13 联合测试。相机提供哪些功能取决于固件、拍摄模式和连接方式。*
+*图为 Android 15 测试环境渲染，取景画面、拍摄参数、文件名和日期均为模拟数据。尚未与实体 X-T3 和一加 13 联合测试。相机提供哪些功能取决于固件、拍摄模式和连接方式。*
 
 | 想做的事 | 入口 | 结果 |
 | --- | --- | --- |
@@ -19,6 +19,7 @@ Android 10 及以上可安装。需要逐项记录试机结果时，可从[离�
 | 接收新照片 | 拍摄与同步 → 拍完自动传 | 只在前台核对和接收新增 JPEG |
 | 遥控拍摄 | 拍摄与同步 → 无线监视器 | 无线取景、对焦、单张快门、可用的曝光调节 |
 | 检查连接慢在哪 | 胶卷 → 工具 → 连接耗时 | 查看最近一次连接的分段耗时 |
+| 反馈故障 | 首页 → 日志反馈 | 写一句现象，优先用 GitCode，GitHub 可选 |
 
 同一签名的旧版可直接覆盖安装。保留原有配对与传图记录，使用中请勿卸载旧版或清除应用数据。
 
@@ -83,11 +84,17 @@ Android 10 及以上可安装。需要逐项记录试机结果时，可从[离�
 
 ## 反馈问题
 
-在首页点「日志反馈」，**写一句遇到的现象**，然后点「前往 GitHub 提交」。GitHub 会预填带 `[XTLog]` 的标题和日志正文。登录后检查内容，点提交。请保留标题前缀，方便集中查找。[GitHub 预填说明](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/creating-an-issue#creating-an-issue-from-a-url-query)
+1. 在首页点「日志反馈」，写一句遇到的现象，例如「连接后看不到缩略图」。
+2. 点绿色的「前往 GitCode 提交」。网页会预填带 `[XTLog]` 的标题和下方诊断日志。登录所选网站，核对后点提交。若登录时页面丢失草稿，返回映渡再点一次即可。
+3. 如果 GitCode 打不开，返回映渡点「前往 GitHub 提交」。两个平台的反馈独立保存，选一个提交即可。若网页提示超时，先在所选项目里查看是否已提交，避免重复。
+
+<img src="docs/feedback.png" alt="映渡 2.1 日志反馈，GitCode 为主要入口，GitHub 为备选" width="295">
+
+在 [GitCode Issues](https://gitcode.com/brandonRong/XTLink/issues) 搜索 `XTLog`，或查看 [GitHub 待处理反馈](https://github.com/brandonRong/XTLink/issues?q=is%3Aissue%20is%3Aopen%20in%3Atitle%20XTLog)。不带日志也可直接[在 GitCode 新建问题](https://gitcode.com/brandonRong/XTLink/issues/create)或[在 GitHub 新建问题](https://github.com/brandonRong/XTLink/issues/new)。
 
 - 本地默认保留最近 32 条事件，可暂停或清空。只记录版本、Android API、步骤、相对毫秒数、必要的状态码及应用内错误位置。诊断日志不记录照片内容、文件名、地址、序列号、配对凭据或系统日志。
-- 点击前往 GitHub 时，输入的问题和预览中的日志将通过链接传给 GitHub，可能出现在浏览记录里。**提交后内容公开，关联提交者的 GitHub 账号。** 请不要输入真实姓名、联系方式、配对码或其他隐私信息。设备上没有内置仓库令牌，也不会在后台上传。
-- 没有网络时可复制或导出 TXT。预览、复制、导出与 GitHub 中的日志段相同。链接过长时只保留最近的完整记录。清空本机日志不会删除已导出或已公开的内容。
+- 点击平台按钮时，输入的问题和预览中的日志将通过链接传给所选网站，可能出现在浏览记录里。**提交后内容公开，关联提交者的平台账号。** 请不要输入真实姓名、联系方式、配对码或其他隐私信息。应用没有内置仓库令牌，不会在后台上传或自动转发到另一平台。
+- 没有网络时可复制或导出 TXT。预览、复制、导出与预填的日志段相同。链接过长时只保留最近的完整记录。清空本机日志不会删除已导出或已公开的内容。
 
 ### 如何读日志
 
@@ -122,7 +129,7 @@ python -X utf8 build.py
 ./test.ps1
 ```
 
-生成的 `build/aligned.apk` 尚未签名。需要安装时，把 `XT_KEY_DIR` 设为仓库外仅自己可读的持久目录，再执行 `python -X utf8 build.py sign`。第一次会在该目录创建本地签名材料，口令由当前 Windows 用户的 DPAPI 保护。签名文件和口令请单独保管，签名不同无法覆盖安装。签名包为 `build/XTLink-2.0.apk`，包名为 `cn.xtlink.camera`，版本号为 6。
+生成的 `build/aligned.apk` 尚未签名。需要安装时，把 `XT_KEY_DIR` 设为仓库外仅自己可读的持久目录，再执行 `python -X utf8 build.py sign`。第一次会在该目录创建本地签名材料，口令由当前 Windows 用户的 DPAPI 保护。签名文件和口令请单独保管，签名不同无法覆盖安装。签名包为 `build/XTLink-2.1.apk`，包名为 `cn.xtlink.camera`，版本号为 7。
 
 Android 界面测试使用 Robolectric 4.14.1，测试脚本的 JVM 选项已在 JDK 25 上验证。首次准备依赖需访问 Maven Central 和 Android 的公开预构建仓库。使用 PowerShell 从工程根目录运行以下命令。
 

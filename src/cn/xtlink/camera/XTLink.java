@@ -5,6 +5,7 @@ import android.content.Context;
 
 /** One small local event journal shared by camera workers and the feedback screen. */
 public final class XTLink extends Application {
+    static final String VERSION="2.1";
     private Diagnostics journal;
     ImportStore imports;
     ThumbnailCache thumbs;

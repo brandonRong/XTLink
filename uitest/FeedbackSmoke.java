@@ -24,7 +24,7 @@ public class FeedbackSmoke {
     private static String preview(View root){
         for(TextView t:XtSmoke.texts(root)){
             String text=t.getText().toString();
-            if(text.startsWith("XTLink 2.0"))return text;
+            if(text.startsWith("XTLink "))return text;
         }
         return "";
     }
@@ -37,28 +37,64 @@ public class FeedbackSmoke {
             assertNull(navigation.getData());
         }
     }
-    @Test public void reasonIsOneTitleAndPreviewIsExactlyThePublicIssueBody(){
+    @Test public void gitCodeIsFirstAndOnlyTheChosenSiteGetsThePreview() throws Exception{
         setupFailure(1);
         try(ActivityController<FeedbackActivity> c=Robolectric.buildActivity(FeedbackActivity.class).setup()){
             FeedbackActivity a=c.get();View root=root(a);
             assertNull(Shadows.shadowOf(a).getNextStartedActivity());
             String log=preview(root);
+            String version=a.getPackageManager().getPackageInfo(a.getPackageName(),0).versionName;
+            assertTrue(log,log.startsWith("XTLink "+version+" / X-T3 / "));
             assertTrue(log.contains("USB_MISSING"));assertTrue(log.contains("API 35"));
-            XtSmoke.press(root,"前往 GitHub 提交");
-            assertNull("an empty form must not launch GitHub",Shadows.shadowOf(a).getNextStartedActivity());
+            List<String> actions=new ArrayList<>();
+            for(TextView v:XtSmoke.texts(root))if(v.hasOnClickListeners()&&v.getText().toString().contains("提交"))
+                actions.add(v.getText().toString());
+            assertEquals(Arrays.asList("前往 GitCode 提交","前往 GitHub 提交"),actions);
             EditText edit=a.findViewById(android.R.id.edit);
-            String reason="连接失败 #3 &title=第二个? +% /中文";
-            edit.setText(reason);XtSmoke.press(root,"前往 GitHub 提交");
-            Intent out=Shadows.shadowOf(a).getNextStartedActivity();
-            assertEquals(Intent.ACTION_VIEW,out.getAction());
-            Uri uri=out.getData();
-            assertEquals("https",uri.getScheme());assertEquals("github.com",uri.getAuthority());
-            assertEquals("/brandonRong/XTLink/issues/new",uri.getPath());
-            assertEquals(Collections.singletonList("[XTLog] "+reason),uri.getQueryParameters("title"));
-            assertEquals("映渡 · X-T3\n\n~~~text\n"+log+"\n~~~",uri.getQueryParameter("body"));
-            assertEquals(2,uri.getQueryParameterNames().size());assertNull(uri.getFragment());
+            edit.setText(" 　");
+            for(String label:actions){
+                XtSmoke.press(root,label);
+                assertNull("an empty form must stay local",Shadows.shadowOf(a).getNextStartedActivity());
+            }
+            String reason="连接失败 #3 &title=第二个? +% /中文 📷";
+            edit.setText(reason);
+            XtSmoke.press(root,"前往 GitCode 提交");
+            assertIssue(a,"gitcode.com","create",reason,log);
+            assertEquals(reason,edit.getText().toString());
+            XtSmoke.press(root,"前往 GitHub 提交");
+            assertIssue(a,"github.com","new",reason,log);
             assertFalse(a.getSharedPreferences("diagnostics_v1",0).getAll().toString().contains(reason));
         }
+    }
+    @Test public void returningFromGitCodeKeepsTheDraftForManualFallback(){
+        setupFailure(1);
+        try(ActivityController<FeedbackActivity> c=Robolectric.buildActivity(FeedbackActivity.class).setup()){
+            FeedbackActivity a=c.get();
+            String log=preview(root(a));
+            ((EditText)a.findViewById(android.R.id.edit)).setText("  重连  后没有缩略图  ");
+            XtSmoke.press(root(a),"前往 GitCode 提交");
+            assertIssue(a,"gitcode.com","create","重连 后没有缩略图",log);
+            c.pause().stop().restart().start().resume();
+            ShadowLooper.idleMainLooper();
+            assertNull(Shadows.shadowOf(a).getNextStartedActivity());
+            assertEquals(log,preview(root(a)));
+            XtSmoke.press(root(a),"前往 GitHub 提交");
+            assertIssue(a,"github.com","new","重连 后没有缩略图",log);
+        }
+    }
+    private static void assertIssue(Activity a,String site,String path,String reason,String log){
+        ShadowActivity shadow=Shadows.shadowOf(a);
+        Intent out=shadow.getNextStartedActivity();
+        assertNotNull(out);assertNull("one tap must not open both sites",shadow.getNextStartedActivity());
+        assertEquals(Intent.ACTION_VIEW,out.getAction());
+        assertTrue(out.hasCategory(Intent.CATEGORY_BROWSABLE));
+        Uri uri=out.getData();
+        assertEquals("https",uri.getScheme());assertEquals(site,uri.getAuthority());
+        assertEquals("/brandonRong/XTLink/issues/"+path,uri.getPath());
+        assertEquals(Collections.singletonList("[XTLog] "+reason),uri.getQueryParameters("title"));
+        assertEquals(Collections.singletonList("映渡 · X-T3\n\n~~~text\n"+log+"\n~~~"),uri.getQueryParameters("body"));
+        assertEquals(2,uri.getQueryParameterNames().size());assertNull(uri.getFragment());
+        assertTrue(uri.toString().length()<2000);
     }
     private static void toggle(View root,boolean wasEnabled){
         Switch record=(Switch)XtSmoke.texts(root).stream().filter(t->t instanceof Switch).findFirst().get();
@@ -77,8 +113,8 @@ public class FeedbackSmoke {
             assertFalse(log.contains(" OPEN"));
             EditText edit=a.findViewById(android.R.id.edit);char[] title=new char[60];Arrays.fill(title,'图');
             edit.setText(new String(title));assertEquals(48,edit.length());
-            XtSmoke.press(root,"前往 GitHub 提交");
-            assertTrue(Shadows.shadowOf(a).getNextStartedActivity().getData().toString().length()<2000);
+            XtSmoke.press(root,"前往 GitCode 提交");
+            assertIssue(a,"gitcode.com","create",edit.getText().toString(),log);
             toggle(root,true);
             XtSmoke.press(root,"清空");
             AlertDialog dialog=(AlertDialog)ShadowDialog.getLatestDialog();
@@ -87,6 +123,8 @@ public class FeedbackSmoke {
             XtSmoke.press(root,"清空");
             ((AlertDialog)ShadowDialog.getLatestDialog()).getButton(DialogInterface.BUTTON_POSITIVE).performClick();
             ShadowLooper.idleMainLooper();assertEquals("",preview(root));
+            assertNull(a.findViewById(android.R.id.edit));
+            assertNull(Shadows.shadowOf(a).getNextStartedActivity());
         }
         setupFailure(1);
         try(ActivityController<FeedbackActivity> c=Robolectric.buildActivity(FeedbackActivity.class).setup()){
@@ -110,6 +148,7 @@ public class FeedbackSmoke {
             Intent save=shadow.getNextStartedActivityForResult().intent;
             assertEquals(Intent.ACTION_CREATE_DOCUMENT,save.getAction());
             assertEquals("text/plain",save.getType());
+            assertEquals("XTLink-2.1.txt",save.getStringExtra(Intent.EXTRA_TITLE));
             shadow.receiveResult(save,Activity.RESULT_CANCELED,null);ShadowLooper.idleMainLooper();
             XtSmoke.press(root,"导出 TXT");
             save=shadow.getNextStartedActivityForResult().intent;
@@ -146,9 +185,10 @@ public class FeedbackSmoke {
             assertFalse(report.contains("TEST-SERIAL"));assertFalse(report.contains("DSCF"));assertFalse(report.contains("AA:BB"));
             char[] chars=new char[48];Arrays.fill(chars,'测');
             ((EditText)a.findViewById(android.R.id.edit)).setText(new String(chars));
+            XtSmoke.press(root(a),"前往 GitCode 提交");
+            assertIssue(a,"gitcode.com","create",new String(chars),report);
             XtSmoke.press(root(a),"前往 GitHub 提交");
-            Uri uri=Shadows.shadowOf(a).getNextStartedActivity().getData();
-            assertTrue(uri.toString().length()<2000);assertTrue(uri.getQueryParameter("body").contains(report));
+            assertIssue(a,"github.com","new",new String(chars),report);
         }
     }
 }

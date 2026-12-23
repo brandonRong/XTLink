@@ -19,7 +19,18 @@ import java.nio.charset.StandardCharsets;
 public final class FeedbackActivity extends Ui {
     private static final int SAVE_TEXT=27;
     private static final String REPO="brandonRong/XTLink";
-    private static final String URL="https://github.com/"+REPO+"/issues/new";
+    private enum Site {
+        GITCODE("GitCode","https://gitcode.com/"+REPO+"/issues/create"),
+        GITHUB("GitHub","https://github.com/"+REPO+"/issues/new");
+        final String label;
+        final Uri page;
+        Site(String label,String url){this.label=label;page=Uri.parse(url);}
+        Uri issue(String reason,String report){
+            return page.buildUpon()
+                .appendQueryParameter("title","[XTLog] "+reason)
+                .appendQueryParameter("body","映渡 · X-T3\n\n~~~text\n"+report+"\n~~~").build();
+        }
+    }
     private Diagnostics diag;
     private String pending;
 
@@ -34,10 +45,15 @@ public final class FeedbackActivity extends Ui {
         if(pending!=null)state.putString("export",pending);
         super.onSaveInstanceState(state);
     }
-    private static Uri issue(String reason,String report){
-        return Uri.parse(URL).buildUpon()
-            .appendQueryParameter("title","[XTLog] "+reason)
-            .appendQueryParameter("body","映渡 · X-T3\n\n~~~text\n"+report+"\n~~~").build();
+    private void openIssue(Site site,EditText reason,String report){
+        String title=reason.getText().toString().replaceAll("[\\p{Z}\\s]+"," ").trim();
+        if(title.isEmpty()){reason.setError("简单说一下遇到的问题");reason.requestFocus();return;}
+        // Opening a form transmits the query. Never retry on another site without a tap.
+        Intent intent=new Intent(Intent.ACTION_VIEW,site.issue(title,report)).addCategory(Intent.CATEGORY_BROWSABLE);
+        try{startActivity(intent);}
+        catch(ActivityNotFoundException|SecurityException ex){
+            toast("无法打开 "+site.label+"，可改用另一平台或复制日志");
+        }
     }
     private void feedbackForm(LinearLayout page,String report){
         LinearLayout box=col();pad(box,16,16);box.setBackground(shape(WHITE,20));add(page,box,10);
@@ -53,15 +69,14 @@ public final class FeedbackActivity extends Ui {
         reason.setSingleLine(true);reason.setImeOptions(EditorInfo.IME_ACTION_DONE|EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         reason.setFilters(new InputFilter[]{new InputFilter.LengthFilter(48)});
         add(box,reason,12);
-        add(box,text("一句话即可，日志会自动附上。请勿填写个人信息。",13,MUTED,false),9);
-        TextView send=action("前往 GitHub 提交",GREEN,WHITE,v->{
-            String title=reason.getText().toString().trim();
-            if(title.isEmpty()){reason.setError("简单说一下遇到的问题");reason.requestFocus();return;}
-            try{startActivity(new Intent(Intent.ACTION_VIEW,issue(title,report)).addCategory(Intent.CATEGORY_BROWSABLE));}
-            catch(ActivityNotFoundException|SecurityException ex){toast("无法打开 GitHub，请复制日志或导出 TXT");}
-        });
-        send.setMinHeight(dp(52));add(box,send,13);
-        add(box,text("点击后，问题和日志会随链接发送至 GitHub，可能留在浏览记录里。登录并提交后会公开到 "+REPO+"。",12,MUTED,false),10);
+        add(box,text("提交后内容公开，请勿填写个人信息。",13,MUTED,false),9);
+        for(Site site:Site.values()){
+            boolean main=site==Site.GITCODE;
+            TextView send=action("前往 "+site.label+" 提交",main?GREEN:PALE,main?WHITE:GREEN,
+                    v->openIssue(site,reason,report));
+            send.setMinHeight(dp(52));add(box,send,main?13:8);
+        }
+        add(box,text("任选一个平台。问题和下方日志会随链接发给该网站，可能留在浏览记录中。请登录后在 "+REPO+" 核对并提交。",12,MUTED,false),10);
     }
     private void render(){
         root.removeAllViews();
@@ -74,8 +89,8 @@ public final class FeedbackActivity extends Ui {
         clear.setEnabled(!rows.isEmpty());clear.setAlpha(rows.isEmpty()?.4f:1);nav.addView(clear);
 
         String tail=rows.trim();
-        // Reserve 48 UTF-16 code units with up to 9 URL characters per unit for the user's title.
-        while(issue("",diag.header()+"\n"+tail).toString().length()>1480 && tail.contains("\n"))
+        // GitCode has the longer path. Reserve up to 9 encoded characters per title unit.
+        while(Site.GITCODE.issue("",diag.header()+"\n"+tail).toString().length()>1480 && tail.contains("\n"))
             tail=tail.substring(tail.indexOf('\n')+1);
         final String report=diag.header()+(tail.isEmpty()?"":"\n"+tail);
         if(!tail.isEmpty())feedbackForm(page,report);
@@ -128,7 +143,7 @@ public final class FeedbackActivity extends Ui {
         pending=report;
         try{
             startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                    .setType("text/plain").putExtra(Intent.EXTRA_TITLE,"XTLink-2.0.txt"),SAVE_TEXT);
+                    .setType("text/plain").putExtra(Intent.EXTRA_TITLE,"XTLink-"+XTLink.VERSION+".txt"),SAVE_TEXT);
         }catch(ActivityNotFoundException|SecurityException ex){pending=null;toast("无法打开文件选择器，请复制日志");}
     }
     @Override protected void onActivityResult(int code,int result,Intent data){
